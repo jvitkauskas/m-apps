@@ -11,6 +11,11 @@
 //! ID (u32), at 16 a bitmap of 256 bits (bit n: flash sector n is stored), at 48 the name (64 bytes, NUL-padded), at
 //! 112 the CRC32 of the stored sectors, at 508 the CRC32 of the 508 bytes before it. Little-endian.
 //!
+//! Firmware packages (NAME.fwsc, short name ending in FWS) in the same folder list beside the slots. Loading one is a
+//! clean install, as a clean-flash image would be: its flash.bin from 0x4000 and its resource and extra regions at
+//! their addresses, and every other sector of the firmware's part erased. What was on the unit is saved as a slot
+//! first, as for any load, so the clean install loses nothing.
+//!
 //! Each unit keeps which slot it holds, and a load it hasn't finished, in <8 hex digits of its unique ID>.DAT there.
 //!
 //! The flash is the caller's ([`Nor`]: m-bootloader's chip on the unit, an image in tests/slots_host.rs), and so are
@@ -18,7 +23,7 @@
 use core::cell::RefCell;
 use kit::app::feed;
 use kit::fat::{self, ATTR_ARCHIVE, Entry, Error, Named, Volume};
-use kit::mboot::formats::{Flash, Nor, crc16, crc32, le16, le32, put_le16, put_le32};
+use kit::mboot::formats::{Flash, Nor, crc16, crc32, enc, le16, le32, put_le16, put_le32};
 use kit::Aligned;
 
 pub const SLOT_FLASH_SIZE: u32 = 0x10_0000;
@@ -37,6 +42,26 @@ const FLASH_ERROR: Error = "FLASH ERROR";
 const DAMAGED: Error = "SLOT IS DAMAGED";
 const MISSING: Error = "MISSING";
 const PROGRESS_EVERY: u32 = 8;
+pub const IDENTITY_MOST: usize = 31;
+/// flash.bin, the resource region and up to four extra regions (fm1-base's loader writes four).
+pub const MOST_REGIONS: usize = 6;
+const PACKAGE_DAMAGED: Error = "FIRMWARE FILE IS DAMAGED";
+// A package (m-bootloader SPEC §5.6, "Firmware packages"): the identity woven into its first blocks of 48 bytes, one
+// byte a block, then a 64-byte header and a list of 80-byte entries, each decoded with ENC FFFF on its own.
+const PACKAGE_BLOCK: usize = 48;
+const PACKAGE_KEEP: usize = 47;
+const PACKAGE_MIN_PREFIX: usize = 20;
+const PACKAGE_SENTINEL: u8 = 0x7d;
+const PACKAGE_HEAD: usize = 64;
+const PACKAGE_ENTRY: usize = 80;
+const PACKAGE_MOST_ENTRIES: usize = 16;
+/// What's read of a package to find its list: the woven blocks, the header and the list fit.
+const PACKAGE_READ: usize = 4096;
+const TYPE_FLASH: u16 = 0;
+const TYPE_RESOURCES: u16 = 101;
+const TYPE_EXTRA: u16 = 102;
+/// A region's flash address in its entry (fm1-base's tools/fm1pkg_make.py, felucca-bsp's loader).
+const REGION_AT: usize = 0x14;
 
 /// What the app gives: where progress shows, and the bootloader's check.
 pub trait Hooks {
@@ -47,18 +72,43 @@ pub trait Hooks {
     fn valid(&mut self, image: &dyn Flash) -> bool;
 }
 
+/// A part of a firmware package that goes onto the flash: `flash.bin`, or a region the package's loader would write
+/// after it (the resource region, type 101, and extra regions, type 102).
+#[derive(Clone, Copy)]
+pub struct Region {
+    /// Where it goes on the flash.
+    pub at: u32,
+    pub size: u32,
+    /// Where it starts in the package's image (the file without its woven identity bytes).
+    pub offset: u32,
+    pub crc: u16,
+}
+
+impl Region {
+    const EMPTY: Region = Region { at: 0, size: 0, offset: 0, crc: 0 };
+}
+
 /// A slot in the list.
 #[derive(Clone, Copy)]
 pub struct Slot {
     /// The short name, padded with spaces.
     pub id: [u8; 8],
-    /// What to show: the long name without .slt, in UTF-8, ending in a zero.
+    /// What to show: the long name without .slt or .fwsc, in UTF-8, ending in a zero.
     pub name: [u8; SLOT_NAME_MOST + 1],
     pub file: Entry,
     /// Its header is whole.
     pub sound: bool,
     pub stored: [u8; 32],
+    /// The sectors a load writes.
     pub sectors: u32,
+    /// A firmware package (.fwsc) rather than a slot: it holds firmware only, and a load is a clean install.
+    pub package: bool,
+    /// A package's identity, as M-UPGRADE reads it (FM-1_015, SMK-37 Pro_016), ending in a zero.
+    pub identity: [u8; IDENTITY_MOST + 1],
+    pub regions: [Region; MOST_REGIONS],
+    pub region_count: usize,
+    /// A package's woven blocks.
+    pub prefix: u32,
 }
 
 impl Slot {
@@ -69,6 +119,11 @@ impl Slot {
         sound: false,
         stored: [0; 32],
         sectors: 0,
+        package: false,
+        identity: [0; IDENTITY_MOST + 1],
+        regions: [Region::EMPTY; MOST_REGIONS],
+        region_count: 0,
+        prefix: 0,
     };
 
     /// The name, without its zero.
@@ -127,6 +182,113 @@ fn blank(data: &[u8]) -> bool {
     data.iter().all(|&b| b == 0xff)
 }
 
+/// A package's region that has this byte of the flash.
+fn region_at(slot: &Slot, address: u32) -> Option<&Region> {
+    slot.regions[..slot.region_count].iter().find(|r| (r.at..r.at + r.size).contains(&address))
+}
+
+/// Where a byte of a package's image is in its file: the woven blocks have one byte more in each.
+fn package_offset(prefix: u32, image: u32) -> u32 {
+    let woven = prefix * PACKAGE_KEEP as u32;
+    if image < woven {
+        image / PACKAGE_KEEP as u32 * PACKAGE_BLOCK as u32 + image % PACKAGE_KEEP as u32
+    } else {
+        image + prefix
+    }
+}
+
+/// Reads a package's identity, header and list from the start of its file, `raw`, into `slot`. The regions' CRCs
+/// are checked before a load (check_data), not here.
+fn parse_package(raw: &[u8; PACKAGE_READ], file_size: u32, board: u32, slot: &mut Slot) -> bool {
+    let mut prefix = 0;
+    while prefix < PACKAGE_MIN_PREFIX || raw[prefix * PACKAGE_BLOCK + PACKAGE_KEEP] == PACKAGE_SENTINEL {
+        prefix += 1;
+        if (prefix + 1) * PACKAGE_BLOCK > PACKAGE_READ {
+            return false;
+        }
+    }
+    let mut n = 0;
+    for i in 0..prefix {
+        let marker = raw[i * PACKAGE_BLOCK + PACKAGE_KEEP];
+        if marker == PACKAGE_SENTINEL || n == IDENTITY_MOST {
+            break;
+        }
+        slot.identity[n] = marker.wrapping_sub(i as u8 + 1);
+        n += 1;
+    }
+    slot.identity[n] = 0;
+    let identity = &slot.identity[..n];
+    let model: &[u8] = if board == 2 { b"SMK-37" } else { b"FM-1_" };
+    if !identity.starts_with(model) {
+        return false;
+    }
+    let image = |i: usize| raw.get(package_offset(prefix as u32, i as u32) as usize).copied();
+    let mut head = [0u8; PACKAGE_HEAD];
+    for (i, h) in head.iter_mut().enumerate() {
+        let Some(b) = image(i) else { return false };
+        *h = b;
+    }
+    enc(0xffff, &mut head);
+    let count = usize::from(le16(&head, 8));
+    let total = le32(&head, 4);
+    if crc16(0, &head[2..]) != le16(&head, 0)
+        || count == 0
+        || count > PACKAGE_MOST_ENTRIES
+        || total.checked_add(prefix as u32).is_none_or(|end| end > file_size)
+    {
+        return false;
+    }
+    let mut list_crc = 0;
+    let mut has_flash = false;
+    slot.region_count = 0;
+    for e in 0..count {
+        let mut entry = [0u8; PACKAGE_ENTRY];
+        for (i, b) in entry.iter_mut().enumerate() {
+            let Some(v) = image(PACKAGE_HEAD + e * PACKAGE_ENTRY + i) else { return false };
+            *b = v;
+        }
+        // The list's CRC is of the bytes as stored.
+        list_crc = crc16(list_crc, &entry);
+        enc(0xffff, &mut entry);
+        let kind = le16(&entry, 0);
+        let (offset, size) = (le32(&entry, 8), le32(&entry, 12));
+        let at = match kind {
+            TYPE_FLASH if &entry[64..74] == b"flash.bin\0" => {
+                has_flash = true;
+                0
+            }
+            TYPE_RESOURCES | TYPE_EXTRA => le32(&entry, REGION_AT),
+            _ => continue,
+        };
+        // A region stays inside the image. (An SMK-37 Pro package's 36 woven blocks reach into flash.bin.)
+        if slot.region_count == MOST_REGIONS
+            || size == 0
+            || offset.checked_add(size).is_none_or(|end| end > total)
+            || at.checked_add(size).is_none_or(|end| end > SLOT_FLASH_SIZE)
+        {
+            return false;
+        }
+        slot.regions[slot.region_count] = Region { at, size, offset, crc: le16(&entry, 4) };
+        slot.region_count += 1;
+    }
+    if list_crc != le16(&head, 2) || !has_flash {
+        return false;
+    }
+    // flash.bin has to reach the firmware's first sector, and a region what a load writes.
+    let regions = &slot.regions[..slot.region_count];
+    if !regions.iter().any(|r| r.at == 0 && r.size > FIRST)
+        || regions.iter().any(|r| {
+            r.at != 0 && (r.at % SECTOR != 0 || !(r.at..r.at + r.size).step_by(SECTOR as usize).all(|a| in_scope(board, a)))
+        })
+    {
+        return false;
+    }
+    slot.package = true;
+    slot.prefix = prefix as u32;
+    slot.sectors = firmware_sectors(board).count() as u32;
+    true
+}
+
 fn is_stored(stored: &[u8; 32], address: u32) -> bool {
     let n = (address / SECTOR) as usize;
     stored[n / 8] >> (n % 8) & 1 != 0
@@ -160,9 +322,11 @@ fn name_before(a: &[u8], b: &[u8]) -> bool {
 
 /// The name to show: the long name without its extension.
 fn show_name(out: &mut [u8; SLOT_NAME_MOST + 1], from: &[u8]) {
-    let mut n = from.len().min(SLOT_NAME_MOST + 4);
+    let mut n = from.len().min(SLOT_NAME_MOST + 5);
     if n >= 4 && from[n - 4] == b'.' && lower_equal(&from[n - 3..], b"slt") {
         n -= 4;
+    } else if n >= 5 && from[n - 5] == b'.' && lower_equal(&from[n - 4..], b"fwsc") {
+        n -= 5;
     }
     let n = n.min(SLOT_NAME_MOST);
     out[..n].copy_from_slice(&from[..n]);
@@ -184,6 +348,32 @@ fn long_name(name: &[u8], out: &mut [u8; SLOT_NAME_MOST + 4]) -> usize {
 }
 
 impl Store {
+    /// Bytes of a package's image: in its woven blocks, 47 of each 48 in the file.
+    fn read_image(&mut self, slot: &Slot, mut offset: u32, mut to: &mut [u8]) -> bool {
+        let woven = slot.prefix * PACKAGE_KEEP as u32;
+        while !to.is_empty() {
+            let n = if offset < woven { (PACKAGE_KEEP as u32 - offset % PACKAGE_KEEP as u32).min(woven - offset) } else { u32::MAX };
+            let n = (n as usize).min(to.len());
+            let (part, rest) = to.split_at_mut(n);
+            if !self.volume.read(&slot.file, package_offset(slot.prefix, offset), part) {
+                return false;
+            }
+            offset += n as u32;
+            to = rest;
+        }
+        true
+    }
+
+    /// A firmware package's identity and list, so the slot is sound if it's for this model and whole as far as read.
+    fn read_package(&mut self, raw: &mut [u8; PACKAGE_READ], slot: &mut Slot) -> bool {
+        slot.sound = false;
+        if (slot.file.size as usize) < PACKAGE_READ || !self.volume.read(&slot.file, 0, raw) {
+            return false;
+        }
+        slot.sound = parse_package(raw, slot.file.size, self.board, slot);
+        slot.sound
+    }
+
     fn read_header(&mut self, header: &mut [u8; HEADER], slot: &mut Slot) -> bool {
         slot.sound = false;
         if (slot.file.size as usize) < HEADER || !self.volume.read(&slot.file, 0, header) {
@@ -227,7 +417,32 @@ impl Store {
                 return false;
             }
             let (part, rest) = to.split_at_mut(n as usize);
-            if is_stored(&slot.stored, address) {
+            if slot.package {
+                if !in_scope(self.board, address) {
+                    if !flash.read(address, part) {
+                        return false;
+                    }
+                } else {
+                    // Byte by byte through the regions, which needn't fill the sector.
+                    let mut i = 0;
+                    while i < part.len() {
+                        let a = address + i as u32;
+                        match region_at(slot, a) {
+                            Some(r) => {
+                                let m = ((r.at + r.size - a) as usize).min(part.len() - i);
+                                if !self.read_image(slot, r.offset + (a - r.at), &mut part[i..i + m]) {
+                                    return false;
+                                }
+                                i += m;
+                            }
+                            None => {
+                                part[i] = 0xff;
+                                i += 1;
+                            }
+                        }
+                    }
+                }
+            } else if is_stored(&slot.stored, address) {
                 if !self.volume.read(&slot.file, file_offset(&slot.stored, address) + address % SECTOR, part) {
                     return false;
                 }
@@ -351,23 +566,35 @@ impl Slots {
             return Ok(());
         }
         let folder = self.folder;
-        let (n, more) = self.store.volume.list_named(folder, b"SLT", &mut self.work.named)?;
-        for i in 0..n {
-            let slot = &mut self.list[self.count];
-            self.count += 1;
-            *slot = Slot::EMPTY;
-            let named = &self.work.named[i];
-            slot.file = named.file;
-            slot.id = named.file.name;
-            show_name(&mut slot.name, named.name());
-            feed();
-            self.store.read_header(&mut self.work.header.0, slot);
+        // Slots, then firmware packages (NAME.fwsc, whose short names end in FWS), in the room left.
+        for package in [false, true] {
+            let room = MOST_SLOTS - self.count;
+            let extension = if package { b"FWS" } else { b"SLT" };
+            let (n, more) = self.store.volume.list_named(folder, extension, &mut self.work.named[..room])?;
+            for i in 0..n {
+                let slot = &mut self.list[self.count];
+                self.count += 1;
+                *slot = Slot::EMPTY;
+                let named = &self.work.named[i];
+                slot.file = named.file;
+                slot.id = named.file.name;
+                show_name(&mut slot.name, named.name());
+                feed();
+                if package {
+                    slot.package = true;
+                    self.store.read_package(&mut self.work.file_data.0, slot);
+                } else {
+                    self.store.read_header(&mut self.work.header.0, slot);
+                }
+            }
+            self.more |= more;
         }
-        self.more = more;
-        // In the order of the names shown, ignoring ASCII case, rather than the files' with .slt after them.
+        // Slots, then firmware files, each in the order of the names shown, ignoring ASCII case, rather than the
+        // files' with .slt after them.
+        let before = |a: &Slot, b: &Slot| (!a.package && b.package) || (a.package == b.package && name_before(a.name(), b.name()));
         for i in 1..self.count {
             let mut j = i;
-            while j > 0 && name_before(self.list[j].name(), self.list[j - 1].name()) {
+            while j > 0 && before(&self.list[j], &self.list[j - 1]) {
                 self.list.swap(j, j - 1);
                 j -= 1;
             }
@@ -381,9 +608,32 @@ impl Slots {
     fn check_data(&mut self, hooks: &mut impl Hooks, index: usize) -> Result<(), Error> {
         let slot = self.list[index];
         if !slot.sound {
-            return Err(DAMAGED);
+            return Err(if slot.package { PACKAGE_DAMAGED } else { DAMAGED });
         }
         let work = &mut self.work;
+        if slot.package {
+            let total: u32 = slot.regions[..slot.region_count].iter().map(|r| r.size.div_ceil(SECTOR)).sum();
+            let mut done = 0;
+            for r in &slot.regions[..slot.region_count] {
+                let mut crc = 0;
+                for at in (0..r.size).step_by(SECTOR as usize) {
+                    if done % PROGRESS_EVERY == 0 {
+                        hooks.progress("CHECKING THE FILE", done, total);
+                    }
+                    done += 1;
+                    feed();
+                    let part = &mut work.file_data.0[..(r.size - at).min(SECTOR) as usize];
+                    if !self.store.read_image(&slot, r.offset + at, part) {
+                        return Err(READ_ERROR);
+                    }
+                    crc = crc16(crc, part);
+                }
+                if crc != r.crc {
+                    return Err(PACKAGE_DAMAGED);
+                }
+            }
+            return Ok(());
+        }
         if !self.store.volume.read(&slot.file, 0, &mut work.header.0) {
             return Err(READ_ERROR);
         }
@@ -510,11 +760,12 @@ impl Slots {
             return Ok(false);
         }
         let work = &mut self.work;
-        for at in firmware_sectors(self.store.board) {
+        let board = self.store.board;
+        for at in firmware_sectors(board) {
             if !flash.read(at, &mut work.flash_data.0) {
                 return Err(FLASH_ERROR);
             }
-            if !is_stored(&slot.stored, at) {
+            if !slot.package && !is_stored(&slot.stored, at) {
                 feed();
                 if !blank(&work.flash_data.0) {
                     return Ok(false);
@@ -546,7 +797,8 @@ impl Slots {
     // ---- saving ----
 
     fn name_taken(&self, name: &[u8]) -> bool {
-        self.list[..self.count].iter().any(|s| lower_equal(s.name(), name))
+        // Only slots: a firmware file of the same name is NAME.fwsc, another file.
+        self.list[..self.count].iter().any(|s| !s.package && lower_equal(s.name(), name))
     }
 
     /// A name no slot has: base, or base with a number after it, ending in a zero. Returns its length.
@@ -742,13 +994,21 @@ impl Slots {
     /// isn't that slot's gets its own. So does what's on the unit when that slot is the one being loaded, or there'd
     /// be nothing to go back to.
     fn save_first(&mut self, flash: &impl Flash, hooks: &mut impl Hooks, target: &[u8; 8]) -> Result<(), Error> {
-        if self.on_unit(flash).is_some() || !hooks.valid(&OnFlash(flash)) {
+        let held = self.on_unit(flash).is_some();
+        // After a stopped load the unit holds part of it, and what was there before was saved when it began.
+        let stopped = self.pending[0] != 0;
+        if held || stopped || !hooks.valid(&OnFlash(flash)) {
             return Ok(());
         }
+        // Named "Saved", or after the firmware file when the unit's firmware came from one whose slot wasn't made.
+        let mut base = [0u8; SLOT_NAME_MOST];
+        base[..5].copy_from_slice(b"Saved");
+        let mut base_n = 5;
         if let Some(active) = self.slot_with(&self.active)
             && &self.active != target
             && self.list[active].sound
         {
+            // Its firmware is still there when the firmware's first sector is the same.
             let work = &mut self.work;
             if !self.store.slot_sector(flash, &self.list[active], FIRST, &mut work.file_data.0) {
                 return Err(READ_ERROR);
@@ -757,11 +1017,16 @@ impl Slots {
                 return Err(FLASH_ERROR);
             }
             if work.file_data.0 == work.flash_data.0 {
-                return self.save_over(flash, hooks, active);
+                if !self.list[active].package {
+                    return self.save_over(flash, hooks, active);
+                }
+                let name = self.list[active].name();
+                base_n = name.len().min(SLOT_NAME_MOST);
+                base[..base_n].copy_from_slice(&name[..base_n]);
             }
         }
         let mut name = [0u8; SLOT_NAME_MOST + 1];
-        let n = self.free_name(b"Saved", &mut name);
+        let n = self.free_name(&base[..base_n], &mut name);
         self.save_new(flash, hooks, &name[..n])
     }
 
@@ -792,6 +1057,26 @@ impl Slots {
         Ok(())
     }
 
+    /// Installs a firmware package (a clean install, after saving what's on the unit), then makes it a slot named after
+    /// the package, which the unit then belongs to: its changes go there from then on.
+    pub fn install(&mut self, flash: &impl Nor, hooks: &mut impl Hooks, index: usize) -> Result<(), Error> {
+        if index >= self.count || !self.list[index].package {
+            return Err(PACKAGE_DAMAGED);
+        }
+        let id = self.list[index].id;
+        self.load(flash, hooks, index)?;
+        let index = self.slot_with(&id).ok_or(PACKAGE_DAMAGED)?;
+        let mut name = [0u8; SLOT_NAME_MOST + 1];
+        let n = self.list[index].name().len();
+        name[..n].copy_from_slice(self.list[index].name());
+        self.save_new(flash, hooks, &name[..n])
+    }
+
+    /// The slots, which come first in the list; the firmware files follow.
+    pub fn slot_count(&self) -> usize {
+        self.list[..self.count].iter().take_while(|slot| !slot.package).count()
+    }
+
     /// Saves what's on the unit, then writes this slot to it. Only returns with no error once it's all done.
     pub fn load(&mut self, flash: &impl Nor, hooks: &mut impl Hooks, index: usize) -> Result<(), Error> {
         if index >= self.count {
@@ -799,14 +1084,15 @@ impl Slots {
         }
         // Ids, as saving can move things in the list.
         let target = self.list[index].id;
-        hooks.progress("CHECKING THE SLOT", 0, 1);
+        let package = self.list[index].package;
+        hooks.progress(if package { "CHECKING THE FILE" } else { "CHECKING THE SLOT" }, 0, 1);
         if !self.list[index].sound {
-            return Err(DAMAGED);
+            return Err(if package { PACKAGE_DAMAGED } else { DAMAGED });
         }
         self.check_data(hooks, index)?;
         let image = SlotImage { store: RefCell::new(&mut self.store), flash, slot: &self.list[index] };
         if !hooks.valid(&image) {
-            return Err(DAMAGED);
+            return Err(if package { PACKAGE_DAMAGED } else { DAMAGED });
         }
         self.save_first(flash, hooks, &target)?;
         let moved = self.slot_with(&target).ok_or(DAMAGED)?;
@@ -838,7 +1124,7 @@ impl Slots {
             }
             for at in firmware_sectors(board).skip(1) {
                 if at / SECTOR % PROGRESS_EVERY == 0 {
-                    hooks.progress("WRITING", at / SECTOR, END / SECTOR);
+                    hooks.progress(if slot.package { "INSTALLING" } else { "WRITING" }, at / SECTOR, END / SECTOR);
                 }
                 self.write_sector(flash, &slot, at, false)?;
             }
@@ -855,8 +1141,9 @@ impl Slots {
             return Err(DAMAGED);
         }
         let id = self.list[index].id;
+        let extension = if self.list[index].package { b"FWS" } else { b"SLT" };
         let folder = self.folder;
-        self.volume().remove(folder, &with_extension(&id, b"SLT"))?;
+        self.volume().remove(folder, &with_extension(&id, extension))?;
         if self.active == id {
             self.active = [0; 8];
         }
