@@ -46,6 +46,14 @@ fn add(s: &mut Slots, name: &str, size: u32, sound: bool) {
     s.count += 1;
 }
 
+/// A firmware package (.fwsc) in the list.
+fn add_package(s: &mut Slots, name: &str, identity: &str) {
+    add(s, name, 616 * 1024, true);
+    let slot = &mut s.list[s.count - 1];
+    slot.package = true;
+    slot.identity[..identity.len()].copy_from_slice(identity.as_bytes());
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 2 {
@@ -59,6 +67,7 @@ fn main() {
     add(&mut s, "Snoop37 with my patches and a name too long to fit", 655 * 1024, true);
     add(&mut s, "SLOOP", 1024 * 1024, true);
     add(&mut s, "Broken one", 4096, false);
+    add_package(&mut s, "AMB-1 1.3.3", "FM-1_7010303");
     for board in 1..=2 {
         screens::screen_list(c, &s, board, 0, Some(0), None, b"", 0);
         save(c, dir, &format!("{board}-0-list-save"));
@@ -81,6 +90,13 @@ fn main() {
         screens::screen_work(c, b"Loading the slot", b"Writing the firmware and its settings", true);
         screens::screen_work_progress(c, 40, 100);
         save(c, dir, &format!("{board}-8-work"));
+        screens::screen_list(c, &s, board, 4, Some(0), None, b"", 0);
+        save(c, dir, &format!("{board}-9-list-package"));
+        screens::screen_slot(c, &s.list[4], board, false, false, &actions, 0, 0);
+        save(c, dir, &format!("{board}-10-package"));
+        screens::screen_work(c, b"Installing the firmware", b"A clean install: the rest is erased", true);
+        screens::screen_work_progress(c, 40, 100);
+        save(c, dir, &format!("{board}-11-install"));
     }
     println!("OK");
 }

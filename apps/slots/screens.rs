@@ -3,6 +3,7 @@
 //! (tests/slots_screens_host.rs).
 use crate::slotfile::{Slot, Slots};
 use kit::canvas::{self, BAR_Y, BLUE, Canvas, DIM, FAINT, Face, GREEN, INK, LINE, N, ORANGE, RED, WHITE, rgb, text_w};
+use kit::fat::until_zero;
 use kit::textentry;
 
 const N_I: i32 = N as i32;
@@ -129,11 +130,16 @@ fn slot_detail(slot: &Slot, here: bool, pending: bool, line: &mut Line) -> u16 {
         line.push(b"Load stopped: load it again");
         ORANGE
     } else if !slot.sound {
-        line.push(b"Damaged");
+        line.push(if slot.package { b"Damaged, or for another model" } else { b"Damaged" });
         RED
     } else if here {
         line.push(b"On the unit now");
         GREEN
+    } else if slot.package {
+        // A firmware file: what it is, as an installer names it.
+        line.push(b"Firmware ");
+        line.push(until_zero(&slot.identity));
+        DIM
     } else {
         put_size(line, slot.file.size);
         DIM
@@ -211,8 +217,9 @@ pub fn screen_list(
     canvas.bar(top_line, top_colour, keys_line(board, b"OPEN").as_bytes());
 }
 
-fn label(action: Action) -> &'static [u8] {
+fn label(action: Action, package: bool) -> &'static [u8] {
     match action {
+        Action::Load if package => b"Install it, clean",
         Action::Load => b"Load it onto the unit",
         Action::Delete => b"Delete it",
         Action::Back => b"Back",
@@ -220,7 +227,7 @@ fn label(action: Action) -> &'static [u8] {
 }
 
 /// An action's button: white, or filled when selected, with a hold filling it with white from the left.
-fn draw_action(canvas: &mut Canvas, action: Action, i: usize, on: bool, held_percent: u32) {
+fn draw_action(canvas: &mut Canvas, action: Action, package: bool, i: usize, on: bool, held_percent: u32) {
     let (y, w) = (114 + i as i32 * 28, N_I - 24);
     let fill = if action == Action::Delete { RED } else { BLUE };
     canvas.clear(10, y - 2, w + 4, 28);
@@ -233,15 +240,15 @@ fn draw_action(canvas: &mut Canvas, action: Action, i: usize, on: bool, held_per
         let lit = w * held_percent.min(100) as i32 / 100;
         canvas.shape(12, y, lit, 24, 12, WHITE, 7, 1);
     }
-    let text = label(action);
+    let text = label(action, package);
     let x = 12 + (w - text_w(Face::Small, text, 8)) / 2;
     canvas.text(x, y + 5, Face::Small, text, if on { WHITE } else { INK }, 8);
     canvas.mark(10, y - 2, w + 4, 28);
 }
 
 /// Only the selected action's button, as a hold goes on.
-pub fn screen_slot_hold(canvas: &mut Canvas, actions: &[Action], selected: usize, held_percent: u32) {
-    draw_action(canvas, actions[selected], selected, true, held_percent);
+pub fn screen_slot_hold(canvas: &mut Canvas, slot: &Slot, actions: &[Action], selected: usize, held_percent: u32) {
+    draw_action(canvas, actions[selected], slot.package, selected, true, held_percent);
 }
 
 /// A slot's page: its actions, the one selected, and how far a hold to confirm has gone (0..100).
@@ -256,7 +263,7 @@ pub fn screen_slot(
     selected: usize,
     held_percent: u32,
 ) {
-    header(canvas, b"Slot", b"");
+    header(canvas, if slot.package { b"Firmware file" } else { b"Slot" }, b"");
     canvas.card(12, 40, N_I - 24, 64, 14, false);
     letter_icon(canvas, 24, 52, slot.name(), if slot.sound { name_colour(slot.name()) } else { GREY });
     let mut room = [0u8; 64];
@@ -264,19 +271,25 @@ pub fn screen_slot(
     canvas.text(68, 50, Face::Big, fitted, INK, 8);
     let mut line = Line::new();
     let colour = slot_detail(slot, here, pending, &mut line);
-    if colour == DIM {
+    if colour == DIM && !slot.package {
         // With the size, how much of the flash it fills.
         put_size(&mut line, slot.file.size);
     }
     let fitted = canvas::fit(Face::Small, line.as_bytes(), N_I - 24 - 68, &mut room);
     canvas.text(68, 70, Face::Small, fitted, colour, 8);
+    if slot.package && !here {
+        let fitted = canvas::fit(Face::Small, b"Saves the unit first", N_I - 24 - 68, &mut room);
+        canvas.text(68, 86, Face::Small, fitted, DIM, 8);
+    }
     for (i, &action) in actions.iter().enumerate() {
-        draw_action(canvas, action, i, i == selected, if i == selected { held_percent } else { 0 });
+        draw_action(canvas, action, slot.package, i, i == selected, if i == selected { held_percent } else { 0 });
     }
     canvas.mark(0, 0, N_I, BAR_Y);
     let a = actions[selected];
     let smk = board == 2;
     let top: &[u8] = match a {
+        Action::Load if slot.package && smk => b"Hold SEQ PLAY to install",
+        Action::Load if slot.package => b"Hold PLAY for a clean install",
         Action::Load if smk => b"Hold SEQ PLAY to load",
         Action::Load => b"Hold PLAY to load",
         Action::Delete if smk => b"Hold SEQ PLAY to delete",

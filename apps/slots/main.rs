@@ -114,10 +114,17 @@ impl slotfile::Hooks for Ui {
                 "SAVING" => b"Saving what's on the unit",
                 "CHECKING" => b"Checking what was saved",
                 "CHECKING THE SLOT" => b"Checking the slot",
+                "CHECKING THE FILE" => b"Checking the firmware file",
                 "WRITING" => b"Loading the slot",
+                "INSTALLING" => b"Installing the firmware",
                 _ => what.as_bytes(),
             };
-            let line: &[u8] = if writing { b"Writing the firmware and its settings" } else { b"On the card" };
+            let writing = writing || what == "INSTALLING";
+            let line: &[u8] = match what {
+                "WRITING" => b"Writing the firmware and its settings",
+                "INSTALLING" => b"A clean install: the rest is erased",
+                _ => b"On the card",
+            };
             screens::screen_work(self.canvas, title, line, writing);
             self.canvas.send_all(&mut Sending { on_card: true, lsb: self.lsb });
             self.work_shown = 0;
@@ -262,7 +269,7 @@ impl State {
     // ---- a slot's page ----
 
     /// Held long enough, it's confirmed; let go sooner, it isn't.
-    fn hold(&mut self, actions: &[Action], at: usize) -> bool {
+    fn hold(&mut self, index: usize, actions: &[Action], at: usize) -> bool {
         let needed = if actions[at] == Action::Delete { DELETE_HOLD_MS } else { LOAD_HOLD_MS };
         let mut shown = 0;
         let started = TIMER_COUNT.read();
@@ -279,7 +286,7 @@ impl State {
             let percent = ms * 100 / needed + 1;
             if percent >= shown + 4 {
                 shown = percent;
-                screens::screen_slot_hold(self.ui.canvas, actions, at, percent);
+                screens::screen_slot_hold(self.ui.canvas, &self.slots.list[index], actions, at, percent);
                 self.ui.canvas.send(&mut Sending::plain());
             }
             hal_delay_us(POLL_US / 2);
@@ -316,7 +323,7 @@ impl State {
                 if actions[at] == Action::Back {
                     return Action::Back;
                 }
-                if self.hold(actions, at) {
+                if self.hold(index, actions, at) {
                     return actions[at];
                 }
             }

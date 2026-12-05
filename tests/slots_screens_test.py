@@ -15,5 +15,5 @@ with tempfile.TemporaryDirectory() as folder:
     result = subprocess.run([host, out], capture_output=True, text=True, timeout=120)
     if result.returncode:
         sys.exit(result.stdout+result.stderr)
-    assert len(list(out.glob('*.ppm'))) == 18
+    assert len(list(out.glob('*.ppm'))) == 24
 print('slots screens OK')

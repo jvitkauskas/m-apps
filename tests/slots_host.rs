@@ -16,8 +16,11 @@ use std::sync::{Mutex, OnceLock};
 
 const UID: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 const JEDEC: u32 = 0x85_6014;
-/// The board the test runs as: the SMK-37, whose kept sectors in the middle of the flash a load must leave alone.
-const BOARD: u32 = 2;
+/// The board the test runs as: the SMK-37, whose kept sectors in the middle of the flash a load must leave alone, or
+/// the FM-1 with SLOTS_BOARD=1 (for real FM-1 packages).
+fn board() -> u32 {
+    std::env::var("SLOTS_BOARD").ok().and_then(|b| b.parse().ok()).unwrap_or(2)
+}
 
 static CARD_SECTORS: AtomicU32 = AtomicU32::new(0);
 static OPS: AtomicI64 = AtomicI64::new(0);
@@ -72,9 +75,9 @@ fn write_hook(sector: u32) -> bool {
 /// The unit's flash, as an image.
 struct TestFlash;
 
-/// Only the app area, and never what's kept.
+/// Only the app area, and never what's kept (the SMK-37's).
 fn writable(address: u32) -> bool {
-    (0x4000..0xf_f000).contains(&address) && !(0xc_0000..0xc_2000).contains(&address)
+    (0x4000..0xf_f000).contains(&address) && (board() != 2 || !(0xc_0000..0xc_2000).contains(&address))
 }
 
 impl Flash for TestFlash {
@@ -173,7 +176,7 @@ fn main() {
     let sectors = CARD_SECTORS.load(Ordering::Relaxed);
 
     let mut s = Box::new(Slots::new());
-    let mut error = s.open(sectors, &UID, JEDEC, BOARD).err();
+    let mut error = s.open(sectors, &UID, JEDEC, board()).err();
     let what = args[4].as_str();
     if error.is_none() {
         error = match what {
@@ -195,7 +198,7 @@ fn main() {
     }
     // Read it all again, as the unit would after a restart.
     let mut s = Box::new(Slots::new());
-    if let Err(e) = s.open(sectors, &UID, JEDEC, BOARD) {
+    if let Err(e) = s.open(sectors, &UID, JEDEC, board()) {
         println!("error {e}");
         save_and_exit(3);
     }
