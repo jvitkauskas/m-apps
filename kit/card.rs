@@ -25,8 +25,12 @@ const FAILURES_LOGGED: u32 = 12;
 const START_ATTEMPTS: u32 = 3;
 /// Wiring decides what works: an FM-1 prototype with long wires managed 8 MHz but not 12, and an SMK-37 16 but not
 /// 24. CRCs catch a clock that's too fast, so startup takes the fastest that reads cleanly, and later errors step it
-/// down. There's no step at 16, as it didn't make usbdisk faster, and it would run closer to where a card fails.
-const CLOCKS: [u32; 5] = [24, 12, 8, 6, 4];
+/// down. There's no step at 16 in the default mode, as it didn't make usbdisk faster, and it would run closer to
+/// where a card fails.
+const CLOCKS: &[u32] = &[24, 12, 8, 6, 4];
+/// In High Speed mode ([`high_speed`]), an FM-1 with an m-card 1.1 read 256 MiB at 24 MHz with no errors, where the
+/// default mode stops at 12, so a step at 16 is worth having there.
+const CLOCKS_HIGH_SPEED: &[u32] = &[24, 16, 12, 8, 6, 4];
 
 /// The SMK-37's card mod selects with PC8 (through an inverter) and answers on PB5; the FM-1's on PC7 and PC8.
 fn smk() -> bool {
@@ -44,6 +48,9 @@ fn do_pin() -> (u32, u32) {
 struct Card {
     crc_table: [u16; 256],
     block_addressed: bool,
+    /// Whether to ask for High Speed mode, and whether the card is in it.
+    want_high_speed: bool,
+    high_speed: bool,
     failures_logged: u32,
     clock_mhz: u32,
     clock_step: usize,
@@ -56,6 +63,8 @@ struct Card {
 static CARD: Global<Card> = Global::new(Card {
     crc_table: [0; 256],
     block_addressed: false,
+    want_high_speed: false,
+    high_speed: false,
     failures_logged: 0,
     clock_mhz: 0,
     clock_step: 0,
@@ -166,10 +175,16 @@ pub fn close() {
     gpio_output(port, pin, true);
 }
 
+fn clocks() -> &'static [u32] {
+    if card().high_speed { CLOCKS_HIGH_SPEED } else { CLOCKS }
+}
+
 /// SPI1's clock is LSB/(baud+1). This divides LSB by enough to stay at or below a step, so 24 gives 20 MHz from LSB
 /// 60.
 fn divider(lsb_mhz: u32) -> u32 {
-    let mhz = CLOCKS[card().clock_step];
+    // A restart can come back without High Speed mode, whose table is longer.
+    let clocks = clocks();
+    let mhz = clocks[card().clock_step.min(clocks.len() - 1)];
     lsb_mhz.div_ceil(mhz)
 }
 
@@ -185,7 +200,7 @@ fn real_khz() -> u32 {
 
 fn slow_down() {
     let step = card().clock_step;
-    if step + 1 < CLOCKS.len() {
+    if step + 1 < clocks().len() {
         card().clock_step = step + 1;
         fast(card().clock_mhz);
         log!("card: too many errors, now ", real_khz(), " kHz");
@@ -235,6 +250,10 @@ fn block_token(sector: u32) -> bool {
     }
     if r != 0xfe {
         log_failure("token", sector, u32::from(r), 0);
+        // The card's own errors are 0000xxxx. Anything else is a token misread, as a clock that's too fast does.
+        if r != 0xff && r & 0xf0 != 0 && card().clock_settled {
+            slow_down();
+        }
     }
     r == 0xfe
 }
@@ -284,7 +303,29 @@ fn read_size() -> u32 {
     size << multiply << block >> 9
 }
 
+/// Switches the card to High Speed mode (CMD6), if it has it. In the default mode a card puts its data out on the
+/// clock's falling edge, which leaves half a clock for it to get here: that's what stops an FM-1 at 12 MHz. In High
+/// Speed it does so on the rising edge, so there's a whole clock. A reset (CMD0) takes the card out of it again.
+fn high_speed() -> bool {
+    const CHECK: u32 = 0x00ff_fff1;
+    const SWITCH: u32 = 0x80ff_fff1;
+    let mut status = Aligned([0u8; 64]);
+    // This runs at the start's slow clock, which an error mustn't step: the clock is set after it.
+    let settled = card().clock_settled;
+    card().clock_settled = false;
+    let mut ask = |argument| {
+        let ok = command(6, argument) == 0 && read_block(&mut status.0, 0);
+        end_transaction();
+        ok.then_some((status.0[13], status.0[16] & 15))
+    };
+    // Byte 13 has the modes the card has in this group, a bit for each, and byte 16 the one it's in, or would be.
+    let on = ask(CHECK).is_some_and(|(has, _)| has & 2 != 0) && ask(SWITCH).is_some_and(|(_, mode)| mode == 1);
+    card().clock_settled = settled;
+    on
+}
+
 fn start_once() -> bool {
+    card().high_speed = false;
     select_card(false);
     SPI1_BAUD.write(card().clock_mhz * 5 / 2 - 1);
     for _ in 0..10 {
@@ -340,6 +381,10 @@ fn start_once() -> bool {
     if !ok {
         log!("card: CRC or block size refused");
         return false;
+    }
+    // Cards from before version 2 don't have to know the command.
+    if v2 && card().want_high_speed {
+        card().high_speed = high_speed();
     }
     fast(card().clock_mhz);
     true
@@ -410,11 +455,22 @@ pub fn start_card(lsb_mhz: u32) -> u32 {
         }
         *t = v;
     }
-    c.clock_settled = false;
-    c.clock_step = 0;
-    while card().clock_step < CLOCKS.len() {
-        log!("card: trying ", real_khz(), " kHz");
+    c.want_high_speed = true;
+    let size = find_clock();
+    if size != 0 || !card().high_speed {
+        return size;
+    }
+    card().want_high_speed = false;
+    find_clock()
+}
+
+/// Starts the card at the fastest clock that reads cleanly, and returns its size, or 0 if none does.
+fn find_clock() -> u32 {
+    card().clock_settled = false;
+    card().clock_step = 0;
+    loop {
         if start() {
+            log!("card: trying ", real_khz(), " kHz", if card().high_speed { ", high speed" } else { "" });
             let size = read_size();
             if size != 0 && probe_reads(size) {
                 card().clock_settled = true;
@@ -422,16 +478,18 @@ pub fn start_card(lsb_mhz: u32) -> u32 {
                 return size;
             }
         }
+        if card().clock_step + 1 >= clocks().len() {
+            return 0;
+        }
         card().clock_step += 1;
     }
-    card().clock_step = CLOCKS.len() - 1;
-    0
 }
 
 /// Leaves the card as a bootloader expects to find it.
 pub fn finish() {
     // The restart clears whatever the card was left holding, as the bootloader starts it only once. Its commands
-    // have no CRCs, so that goes too.
+    // have no CRCs, so that goes too, and so does High Speed mode.
+    card().want_high_speed = false;
     if start() {
         command(59, 0);
         end_transaction();
