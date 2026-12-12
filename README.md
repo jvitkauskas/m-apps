@@ -245,6 +245,8 @@ make run APP=usbdisk BOARD=smk37 RUN_FLAGS="--timeout 3600" M_FLASHER="sudo m-fl
 
 A write has reached the card before the computer is told it succeeded, and data is checked by CRC in both directions. It picks the fastest card clock that reads cleanly, from 24 MHz down to 4, and the app's log says which. It uses the card's High Speed mode when the card has it, which is what lets an FM-1 read the card faster than 12 MHz, though `usbdisk` gains little from that, as USB 1.1 is its limit. From `run-ram`, an FM-1 prototype with long wires settled on 8 MHz, at about 750 KB/s reading and 440 KB/s writing. An SMK-37 settled on 12 MHz, at about 870 KB/s reading and 440 KB/s writing, and about 1,100 KB/s and 820 KB/s from the bootloader. USB 1.1 limits it to around 1 MB/s whatever the clock.
 
+Write speed also depends on how quickly the device releases each received USB packet. If the endpoint is still busy, the host resends the whole packet. In an FM-1 `run-ram` test, releasing each packet with a single register write, as the SDK does, raised write speed from about 430 KB/s to 710 KB/s. When the app ran from the card at 360 MHz, writes stayed around 810 KB/s either way.
+
 **On macOS:**
 - macOS gives up on mounting after 20 s (`ETIMEDOUT`), and it seems to read the whole FAT in that time. That's about 10 s on a 32 GB card with 16 KiB clusters. A larger FAT or a slower clock could fail to mount.
 - Spotlight can hold the disk for a while, so Eject may be refused at first. It took 38 s in testing. The app ends once the eject goes through.

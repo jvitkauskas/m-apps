@@ -369,6 +369,14 @@ impl Io {
         sie_write(RX_CSR2, csr >> 8);
     }
 
+    /// The same in the middle of a transfer, where the controller holds a packet: one write releases it, as the SDK
+    /// does. A host that finds the endpoint not ready sends the whole packet again, so this has to be quick.
+    fn rx_next(&mut self, to: u32) {
+        EP1_RX_ADDRESS.write(to);
+        self.select_endpoint(1);
+        sie_write(RX_CSR1, 0x10);
+    }
+
     fn rx_arm_command(&mut self) {
         let to = COMMAND_BLOCK.address();
         self.rx_arm(to);
@@ -598,7 +606,8 @@ impl Io {
         while !self.aborted && self.configuration != 0 {
             self.select_endpoint(1);
             if sie_read(RX_CSR1) & 1 != 0 {
-                let size = sie_read(RX_COUNT1) | sie_read(RX_COUNT2) << 8;
+                // A full-speed packet is at most 64 bytes, so the count's high byte is 0.
+                let size = sie_read(RX_COUNT1);
                 memory_sync();
                 return Some(size.min(PACKET));
             }
@@ -753,7 +762,7 @@ impl Io {
     fn receive_sector(&mut self, to: u32) -> bool {
         let mut at = 0;
         while at < SECTOR {
-            self.rx_arm(to + at);
+            self.rx_next(to + at);
             let Some(got) = self.rx_wait() else {
                 return false;
             };
