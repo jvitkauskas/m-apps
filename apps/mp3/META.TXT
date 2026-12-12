@@ -1,3 +1,3 @@
 name=MP3 Player
 about=A 90s-style player for the MP3s on the card
-version=1.0
+version=1.1
