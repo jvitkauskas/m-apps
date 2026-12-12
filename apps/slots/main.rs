@@ -14,7 +14,7 @@ use kit::{Global, app, card, display, log, textentry};
 mod screens;
 mod slotfile;
 
-use screens::{Action, SCREEN_SAVE};
+use screens::{Action, Item, View};
 use slotfile::{SLOT_NAME_MOST, Slots};
 
 const POLL_US: u32 = 10_000;
@@ -380,17 +380,30 @@ fn main(lsb_mhz: u32) -> i32 {
     }
     log!(s.slots.count, " slots, on the unit: ", here.map_or(-1, |h| h as i32));
     let mut pending = s.slots.pending();
-    let mut selection = pending.or(here).map_or(0, |i| i + 1);
+    // The slots' list, on the slot the unit holds (or a stopped load's), else on the first slot.
+    let mut view = View::Slots;
+    let mut selection = match pending.or(here) {
+        Some(i) if !s.slots.list[i].package => screens::place(s.slots, view, i),
+        _ if s.slots.slot_count() > 0 => 1,
+        _ => 0,
+    };
+    // A stopped install is finished from the firmware files' list.
+    if let Some(i) = pending
+        && s.slots.list[i].package
+    {
+        view = View::Firmware;
+        selection = screens::place(s.slots, view, i);
+    }
     // The key that started this, still held, doesn't count.
     keys::scan(&mut s.keys);
     keys::scan(&mut s.keys);
     loop {
-        let items = screens::screen_items(s.slots);
+        let items = screens::screen_items(s.slots, view);
         if selection >= items {
             selection = items - 1;
         }
         pending = s.slots.pending();
-        screens::screen_list(s.ui.canvas, s.slots, board, selection, here, pending, note.unwrap_or("").as_bytes(),
+        screens::screen_list(s.ui.canvas, s.slots, view, board, selection, here, pending, note.unwrap_or("").as_bytes(),
             note_colour);
         s.ui.canvas.send_all(&mut Sending::plain());
         note = None;
@@ -403,7 +416,13 @@ fn main(lsb_mhz: u32) -> i32 {
         } else if pressed & keys::NEXT != 0 {
             selection = if selection + 1 < items { selection + 1 } else { 0 };
         } else if back || pressed & keys::PLAY != 0 {
-            if back || selection == items - 1 {
+            let chosen = screens::item(s.slots, view, selection);
+            if view == View::Firmware && (back || chosen == Item::Back) {
+                view = View::Slots;
+                selection = screens::screen_items(s.slots, view) - 2;
+                continue;
+            }
+            if back || chosen == Item::Back {
                 if card_ok {
                     s.leave_card();
                 }
@@ -413,7 +432,12 @@ fn main(lsb_mhz: u32) -> i32 {
             if !card_ok {
                 continue;
             }
-            if selection == SCREEN_SAVE {
+            if chosen == Item::Firmware {
+                view = View::Firmware;
+                selection = 0;
+                continue;
+            }
+            if chosen == Item::Save {
                 if !s.ask_name() {
                     continue;
                 }
@@ -427,7 +451,7 @@ fn main(lsb_mhz: u32) -> i32 {
                 }
                 continue;
             }
-            let index = selection - 1;
+            let Item::Slot(index) = chosen else { continue };
             let action = s.slot_page(index, Some(index) == here, Some(index) == pending);
             if action == Action::Delete {
                 note = s.on_card(|slots, _, _| slots.delete(index));
@@ -440,7 +464,11 @@ fn main(lsb_mhz: u32) -> i32 {
             } else if action == Action::Load {
                 // The guard stays on: each sector feeds it, so only a real hang reaches it, and it ends in download mode
                 // rather than a unit that needs switching off. Off only for the reset, which should start the firmware.
-                note = s.on_card(|slots, ui, _| slots.load(&Chip, ui, index));
+                note = if s.slots.list[index].package {
+                    s.on_card(|slots, ui, _| slots.install(&Chip, ui, index))
+                } else {
+                    s.on_card(|slots, ui, _| slots.load(&Chip, ui, index))
+                };
                 log!("load: ", note.unwrap_or("ok"));
                 if note.is_none() {
                     s.leave_card();

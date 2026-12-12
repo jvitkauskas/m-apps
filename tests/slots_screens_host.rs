@@ -14,7 +14,7 @@ mod screens;
 
 use kit::canvas::{Canvas, GREEN, N, ORANGE, Plain};
 use kit::textentry::{LOWER, SYMBOLS, UPPER};
-use screens::Action;
+use screens::{Action, View};
 use slotfile::{SLOT_NAME_MOST, Slot, Slots};
 use std::io::Write;
 
@@ -69,11 +69,11 @@ fn main() {
     add(&mut s, "Broken one", 4096, false);
     add_package(&mut s, "AMB-1 1.3.3", "FM-1_7010303");
     for board in 1..=2 {
-        screens::screen_list(c, &s, board, 0, Some(0), None, b"", 0);
+        screens::screen_list(c, &s, View::Slots, board, 0, Some(0), None, b"", 0);
         save(c, dir, &format!("{board}-0-list-save"));
-        screens::screen_list(c, &s, board, 2, Some(0), Some(2), b"The last load stopped", ORANGE);
+        screens::screen_list(c, &s, View::Slots, board, 2, Some(0), Some(2), b"The last load stopped", ORANGE);
         save(c, dir, &format!("{board}-1-list-pending"));
-        screens::screen_list(c, &s, board, 5, Some(0), None, b"Saved", GREEN);
+        screens::screen_list(c, &s, View::Slots, board, 5, Some(0), None, b"Saved", GREEN);
         save(c, dir, &format!("{board}-2-list-end"));
         let actions = [Action::Load, Action::Delete, Action::Back];
         screens::screen_slot(c, &s.list[0], board, false, false, &actions, 0, 0);
@@ -90,8 +90,10 @@ fn main() {
         screens::screen_work(c, b"Loading the slot", b"Writing the firmware and its settings", true);
         screens::screen_work_progress(c, 40, 100);
         save(c, dir, &format!("{board}-8-work"));
-        screens::screen_list(c, &s, board, 4, Some(0), None, b"", 0);
-        save(c, dir, &format!("{board}-9-list-package"));
+        screens::screen_list(c, &s, View::Slots, board, 5, Some(0), None, b"", 0);
+        save(c, dir, &format!("{board}-9-list-install"));
+        screens::screen_list(c, &s, View::Firmware, board, 0, Some(0), None, b"", 0);
+        save(c, dir, &format!("{board}-9-firmware"));
         screens::screen_slot(c, &s.list[4], board, false, false, &actions, 0, 0);
         save(c, dir, &format!("{board}-10-package"));
         screens::screen_work(c, b"Installing the firmware", b"A clean install: the rest is erased", true);

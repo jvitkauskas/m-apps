@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Runs apps/slots' logic on the computer, with a card image and a flash image. See tests/slots_test.py.
 //!
-//! card, flash, cut after this many changes or -1, then: list | save NAME | load NAME | delete NAME
+//! card, flash, cut after this many changes or -1, then: list | save NAME | load NAME | install NAME | delete NAME
 // The screens' half of the app isn't here, so some of slotfile goes unused.
 #[allow(dead_code)]
 #[path = "../apps/slots/slotfile.rs"]
@@ -140,14 +140,19 @@ impl Hooks for Check {
     }
 }
 
-fn named(s: &Slots, name: &str) -> usize {
-    match s.list[..s.count].iter().position(|slot| slot.name() == name.as_bytes()) {
+/// A slot, or with package, a firmware file, by name (a slot can have its firmware file's name).
+fn named_as(s: &Slots, name: &str, package: bool) -> usize {
+    match s.list[..s.count].iter().position(|slot| slot.name() == name.as_bytes() && slot.package == package) {
         Some(i) => i,
         None => {
             println!("no slot {name}");
             save_and_exit(4)
         }
     }
+}
+
+fn named(s: &Slots, name: &str) -> usize {
+    named_as(s, name, false)
 }
 
 fn shown(s: &Slots, index: Option<usize>) -> String {
@@ -185,8 +190,17 @@ fn main() {
                 let i = named(&s, &args[5]);
                 s.load(&TestFlash, &mut Check, i).err()
             }
-            "delete" => {
-                let i = named(&s, &args[5]);
+            // A firmware file's install without making its slot, as when the power goes just after it.
+            "load-file" => {
+                let i = named_as(&s, &args[5], true);
+                s.load(&TestFlash, &mut Check, i).err()
+            }
+            "install" => {
+                let i = named_as(&s, &args[5], true);
+                s.install(&TestFlash, &mut Check, i).err()
+            }
+            "delete" | "delete-file" => {
+                let i = named_as(&s, &args[5], what == "delete-file");
                 s.delete(i).err()
             }
             _ => None,

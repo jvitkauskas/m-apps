@@ -16,8 +16,52 @@ const ROWS: usize = 3;
 const ICON: i32 = 34;
 const GREY: u16 = rgb(170, 180, 194);
 
-/// The list: "save" first, then the slots, then "back".
-pub const SCREEN_SAVE: usize = 0;
+/// The two lists: the slots ("save" first, then the slots, "install firmware" when the card has firmware files, then
+/// "back"), and the firmware files (then "back").
+#[derive(Clone, Copy, PartialEq)]
+pub enum View {
+    Slots,
+    Firmware,
+}
+
+/// What's at a place in a list.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Item {
+    Save,
+    /// A slot or a firmware file: its index in the slots' list.
+    Slot(usize),
+    /// The firmware files' list.
+    Firmware,
+    Back,
+}
+
+pub fn screen_items(s: &Slots, view: View) -> usize {
+    let slots = s.slot_count();
+    match view {
+        View::Slots => slots + 2 + usize::from(s.count > slots),
+        View::Firmware => s.count - slots + 1,
+    }
+}
+
+pub fn item(s: &Slots, view: View, at: usize) -> Item {
+    let slots = s.slot_count();
+    let last = screen_items(s, view) - 1;
+    match view {
+        _ if at >= last => Item::Back,
+        View::Slots if at == 0 => Item::Save,
+        View::Slots if at <= slots => Item::Slot(at - 1),
+        View::Slots => Item::Firmware,
+        View::Firmware => Item::Slot(slots + at),
+    }
+}
+
+/// Where a slot or firmware file is in its list.
+pub fn place(s: &Slots, view: View, index: usize) -> usize {
+    match view {
+        View::Slots => index + 1,
+        View::Firmware => index - s.slot_count(),
+    }
+}
 
 /// What can be done with a slot, on its page.
 #[derive(Clone, Copy, PartialEq)]
@@ -92,6 +136,16 @@ fn plus_icon(canvas: &mut Canvas, x: i32, y: i32) {
     canvas.shape(x + 9, y + ICON / 2 - 2, ICON - 18, 4, 1, WHITE, 16, 1);
 }
 
+/// An arrow down onto a line: installing.
+fn install_icon(canvas: &mut Canvas, x: i32, y: i32) {
+    canvas.shape(x, y, ICON, ICON, 9, rgb(46, 160, 140), 16, 1);
+    canvas.shape(x + ICON / 2 - 2, y + 7, 4, 10, 1, WHITE, 16, 1);
+    for i in 0..6 {
+        canvas.shape(x + ICON / 2 - 6 + i, y + 16 + i, 12 - 2 * i, 1, 0, WHITE, 16, 1);
+    }
+    canvas.shape(x + 9, y + ICON - 9, ICON - 18, 3, 1, WHITE, 16, 1);
+}
+
 fn back_icon(canvas: &mut Canvas, x: i32, y: i32) {
     canvas.shape(x, y, ICON, ICON, 9, GREY, 16, 1);
     canvas.text(x + 11, y + 7, Face::Big, b"<", WHITE, 10);
@@ -146,9 +200,6 @@ fn slot_detail(slot: &Slot, here: bool, pending: bool, line: &mut Line) -> u16 {
     }
 }
 
-pub fn screen_items(s: &Slots) -> usize {
-    s.count + 2
-}
 
 /// A small chevron: more this way.
 fn more_mark(canvas: &mut Canvas, y: i32, up: bool) {
@@ -163,6 +214,7 @@ fn more_mark(canvas: &mut Canvas, y: i32, up: bool) {
 pub fn screen_list(
     canvas: &mut Canvas,
     s: &Slots,
+    view: View,
     board: u32,
     selection: usize,
     here: Option<usize>,
@@ -170,36 +222,51 @@ pub fn screen_list(
     note: &[u8],
     note_colour: u16,
 ) {
-    let items = screen_items(s);
+    let items = screen_items(s, view);
     let mut top = selection.saturating_sub(1);
     if top + ROWS > items {
         top = items.saturating_sub(ROWS);
     }
     let mut right = Line::new();
-    let count = s.count;
+    let slots = s.slot_count();
+    let count = if view == View::Slots { slots } else { s.count - slots };
     if count >= 10 {
         right.push(&[b'0' + (count / 10 % 10) as u8]);
     }
     right.push(&[b'0' + (count % 10) as u8]);
-    right.push(if count == 1 { b" slot" } else { b" slots" });
-    header(canvas, b"Slots", right.as_bytes());
+    right.push(match (view, count == 1) {
+        (View::Slots, true) => b" slot",
+        (View::Slots, false) => b" slots",
+        (View::Firmware, true) => b" file",
+        (View::Firmware, false) => b" files",
+    });
+    header(canvas, if view == View::Slots { b"Slots" } else { b"Install firmware" }, right.as_bytes());
     let mut line = Line::new();
     let mut room = [0u8; 64];
     for (r, item) in (top..items).take(ROWS).enumerate() {
         let y = TILE_Y0 + r as i32 * TILE_STEP;
         canvas.card(TILE_X, y, TILE_W, TILE_H, 12, item == selection);
         let (name, detail, detail_colour): (&[u8], &[u8], u16);
-        if item == SCREEN_SAVE {
-            plus_icon(canvas, TILE_X + 6, y + 5);
-            (name, detail, detail_colour) = (b"Save what's on the unit", b"As a new slot, named on the keys", DIM);
-        } else if item == items - 1 {
-            back_icon(canvas, TILE_X + 6, y + 5);
-            (name, detail, detail_colour) = (b"Back", b"To the launcher", DIM);
-        } else {
-            let slot = &s.list[item - 1];
-            letter_icon(canvas, TILE_X + 6, y + 5, slot.name(), if slot.sound { name_colour(slot.name()) } else { GREY });
-            let colour = slot_detail(slot, Some(item - 1) == here, Some(item - 1) == pending, &mut line);
-            (name, detail, detail_colour) = (slot.name(), line.as_bytes(), colour);
+        match self::item(s, view, item) {
+            Item::Save => {
+                plus_icon(canvas, TILE_X + 6, y + 5);
+                (name, detail, detail_colour) = (b"Save what's on the unit", b"As a new slot, named on the keys", DIM);
+            }
+            Item::Firmware => {
+                install_icon(canvas, TILE_X + 6, y + 5);
+                (name, detail, detail_colour) = (b"Install firmware", b"From the firmware files on the card", DIM);
+            }
+            Item::Back => {
+                back_icon(canvas, TILE_X + 6, y + 5);
+                let to: &[u8] = if view == View::Slots { b"To the launcher" } else { b"To the slots" };
+                (name, detail, detail_colour) = (b"Back", to, DIM);
+            }
+            Item::Slot(index) => {
+                let slot = &s.list[index];
+                letter_icon(canvas, TILE_X + 6, y + 5, slot.name(), if slot.sound { name_colour(slot.name()) } else { GREY });
+                let colour = slot_detail(slot, Some(index) == here, Some(index) == pending, &mut line);
+                (name, detail, detail_colour) = (slot.name(), line.as_bytes(), colour);
+            }
         }
         let fitted = canvas::fit(Face::Big, name, TILE_W - 56, &mut room);
         canvas.text(TILE_X + 48, y + 5, Face::Big, fitted, INK, 8);
@@ -278,7 +345,7 @@ pub fn screen_slot(
     let fitted = canvas::fit(Face::Small, line.as_bytes(), N_I - 24 - 68, &mut room);
     canvas.text(68, 70, Face::Small, fitted, colour, 8);
     if slot.package && !here {
-        let fitted = canvas::fit(Face::Small, b"Saves the unit first", N_I - 24 - 68, &mut room);
+        let fitted = canvas::fit(Face::Small, b"Makes a slot of it", N_I - 24 - 68, &mut room);
         canvas.text(68, 86, Face::Small, fitted, DIM, 8);
     }
     for (i, &action) in actions.iter().enumerate() {

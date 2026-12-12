@@ -317,8 +317,9 @@ with tempfile.TemporaryDirectory() as folder:
         assert facts(line)['slots'] == 'One|Two|', (cut, line)
         fsck(after_cut=True)
 
-    # Firmware packages (.fwsc) on the card are clean installs: flash.bin from the firmware's first sector and the
-    # regions at their addresses, and the rest of the firmware's part erased. What's outside it stays.
+    # Firmware packages (.fwsc) on the card. Installing one is a clean install (flash.bin from the firmware's first
+    # sector, the regions at their addresses, the rest of the firmware's part erased, what's outside it kept), after
+    # saving what's on the unit, and it then becomes a slot of its own, named after it, which the unit belongs to.
     blank()
     unit = firmware('A', settings=0x44)
     set_flash(unit)
@@ -337,58 +338,64 @@ with tempfile.TemporaryDirectory() as folder:
     put('Other model.fwsc', package('FM-1_015', [(0, 'flash.bin', bytes(new), None)], prefix=20))
     line = run('list')
     assert facts(line)['slots'] == 'New firmware 1.0|Other model|' and facts(line)['here'] == '-', line
-    assert run('load', 'Other model', expect=3).startswith('error FIRMWARE FILE IS DAMAGED')
+    assert run('install', 'Other model', expect=3).startswith('error FIRMWARE FILE IS DAMAGED')
     bad = bytearray(good)
     bad[0x30000] ^= 1
     put('Bad.fwsc', bytes(bad))
     keep_flash = get_flash()
-    assert run('load', 'Bad', expect=3).startswith('error FIRMWARE FILE IS DAMAGED')
+    assert run('install', 'Bad', expect=3).startswith('error FIRMWARE FILE IS DAMAGED')
     assert get_flash() == keep_flash
-    run('delete', 'Bad')
-    run('delete', 'Other model')
-    line = run('load', 'New firmware 1.0')
+    run('delete-file', 'Bad')
+    run('delete-file', 'Other model')
+    line = run('install', 'New firmware 1.0')
     fsck()
-    now = get_flash()
     expect = bytearray(unit)
     for at in range(FIRST, END, SECTOR):
         if in_scope(at):
             expect[at:at+SECTOR] = b'\xff'*SECTOR
     expect[FIRST:0x93000] = new[FIRST:]
     expect[0xd0000:0xd0000+len(res)] = res
-    assert now == bytes(expect), 'flash.bin and the regions written, the rest of the scope erased, the rest kept'
-    # What was on the unit, in no slot, was saved first; the package is what's on the unit now.
-    assert facts(line)['slots'] == 'New firmware 1.0|Saved|' and facts(line)['here'] == 'New firmware 1.0', line
+    assert get_flash() == bytes(expect), 'flash.bin and the regions written, the rest of the scope erased, the rest kept'
+    # What was on the unit, in no slot, was saved first; the install is a slot now, and the unit's.
+    assert facts(line)['slots'] == 'New firmware 1.0|Saved|New firmware 1.0|', line
+    assert facts(line)['here'] == 'New firmware 1.0' and facts(line)['active'] == 'New firmware 1.0', line
     assert restorable(slot('Saved')) == restorable(unit)
-    # Once its settings change, the package no longer holds what's on the unit, and a load back saves them.
-    changed = bytearray(now)
+    assert restorable(slot('New firmware 1.0')) == restorable(expect)
+    # Changes go to its slot when another is loaded.
+    changed = bytearray(get_flash())
     changed[0xe0000:0xe1000] = b'\x21'*SECTOR
     set_flash(changed)
-    assert facts(run('list'))['here'] == '-'
     line = run('load', 'Saved')
-    assert facts(line)['slots'] == 'New firmware 1.0|Saved|Saved 2|', line
-    assert restorable(slot('Saved 2')) == restorable(changed)
+    assert facts(line)['slots'] == 'New firmware 1.0|Saved|New firmware 1.0|', line
+    assert restorable(slot('New firmware 1.0')) == restorable(changed), 'the changes went to its slot'
     assert restorable(get_flash()) == restorable(unit)
-    # Loading it again writes nothing and saves nothing.
-    back = get_flash()
-    run('load', 'New firmware 1.0')
-    same = get_flash()
-    line = run('load', 'New firmware 1.0')
-    assert get_flash() == same and facts(line)['slots'] == 'New firmware 1.0|Saved|Saved 2|', line
-    set_flash(back)
-    # The power goes during a package's load: trying again finishes it.
+    # Installing it again: what's on the unit goes to its slot first, then a fresh slot of its own.
+    line = run('install', 'New firmware 1.0')
+    assert facts(line)['slots'] == 'New firmware 1.0|New firmware 1.0 2|Saved|New firmware 1.0|', line
+    assert facts(line)['active'] == 'New firmware 1.0 2', line
+    assert restorable(slot('New firmware 1.0')) == restorable(changed) and restorable(slot('New firmware 1.0 2')) == restorable(expect)
+    # When its slot wasn't made (the power went just after the install), the next save is named after it all the same.
+    run('delete', 'New firmware 1.0 2')
+    run('load-file', 'New firmware 1.0')
+    changed2 = bytearray(get_flash())
+    changed2[0xe0000:0xe1000] = b'\x22'*SECTOR
+    set_flash(changed2)
+    line = run('load', 'Saved')
+    assert facts(line)['slots'] == 'New firmware 1.0|New firmware 1.0 2|Saved|New firmware 1.0|', line
+    assert restorable(slot('New firmware 1.0 2')) == restorable(changed2)
+    run('delete', 'New firmware 1.0 2')
+    # The power goes during an install: trying again finishes it.
+    run('load', 'Saved')
     base_card, base_flash = card.read_bytes(), get_flash()
-    total = int(run('load', 'New firmware 1.0').split('\t')[0].split()[1])
+    total = int(run('install', 'New firmware 1.0').split('\t')[0].split()[1])
     for cut in sorted({*range(0, 6), *range(total-10, total), *rng.sample(range(total), 30)}):
         card.write_bytes(base_card)
         flash.write_bytes(base_flash)
-        run('load', 'New firmware 1.0', cut=cut, expect=42)
+        run('install', 'New firmware 1.0', cut=cut, expect=42)
         fsck(after_cut=True)
-        line = run('load', 'New firmware 1.0')
-        assert facts(line)['pending'] == '-' and facts(line)['here'] == 'New firmware 1.0', (cut, line)
-        assert get_flash() == bytes(expect), cut
-        assert facts(line)['slots'] == 'New firmware 1.0|Saved|Saved 2|', (cut, line)
-    run('delete', 'New firmware 1.0')
-    line = run('list')
-    assert facts(line)['slots'] == 'Saved|Saved 2|', line
-    fsck()
+        line = run('install', 'New firmware 1.0')
+        assert facts(line)['pending'] == '-' and get_flash() == bytes(expect), (cut, line)
+        assert facts(line)['active'].startswith('New firmware 1.0'), (cut, line)
+        assert restorable(slot('Saved')) == restorable(unit), cut
+    fsck(after_cut=True)
 print('slots OK')

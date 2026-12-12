@@ -589,10 +589,12 @@ impl Slots {
             }
             self.more |= more;
         }
-        // In the order of the names shown, ignoring ASCII case, rather than the files' with .slt after them.
+        // Slots, then firmware files, each in the order of the names shown, ignoring ASCII case, rather than the
+        // files' with .slt after them.
+        let before = |a: &Slot, b: &Slot| (!a.package && b.package) || (a.package == b.package && name_before(a.name(), b.name()));
         for i in 1..self.count {
             let mut j = i;
-            while j > 0 && name_before(self.list[j].name(), self.list[j - 1].name()) {
+            while j > 0 && before(&self.list[j], &self.list[j - 1]) {
                 self.list.swap(j, j - 1);
                 j -= 1;
             }
@@ -795,7 +797,8 @@ impl Slots {
     // ---- saving ----
 
     fn name_taken(&self, name: &[u8]) -> bool {
-        self.list[..self.count].iter().any(|s| lower_equal(s.name(), name))
+        // Only slots: a firmware file of the same name is NAME.fwsc, another file.
+        self.list[..self.count].iter().any(|s| !s.package && lower_equal(s.name(), name))
     }
 
     /// A name no slot has: base, or base with a number after it, ending in a zero. Returns its length.
@@ -997,11 +1000,15 @@ impl Slots {
         if held || stopped || !hooks.valid(&OnFlash(flash)) {
             return Ok(());
         }
+        // Named "Saved", or after the firmware file when the unit's firmware came from one whose slot wasn't made.
+        let mut base = [0u8; SLOT_NAME_MOST];
+        base[..5].copy_from_slice(b"Saved");
+        let mut base_n = 5;
         if let Some(active) = self.slot_with(&self.active)
             && &self.active != target
             && self.list[active].sound
-            && !self.list[active].package
         {
+            // Its firmware is still there when the firmware's first sector is the same.
             let work = &mut self.work;
             if !self.store.slot_sector(flash, &self.list[active], FIRST, &mut work.file_data.0) {
                 return Err(READ_ERROR);
@@ -1010,11 +1017,16 @@ impl Slots {
                 return Err(FLASH_ERROR);
             }
             if work.file_data.0 == work.flash_data.0 {
-                return self.save_over(flash, hooks, active);
+                if !self.list[active].package {
+                    return self.save_over(flash, hooks, active);
+                }
+                let name = self.list[active].name();
+                base_n = name.len().min(SLOT_NAME_MOST);
+                base[..base_n].copy_from_slice(&name[..base_n]);
             }
         }
         let mut name = [0u8; SLOT_NAME_MOST + 1];
-        let n = self.free_name(b"Saved", &mut name);
+        let n = self.free_name(&base[..base_n], &mut name);
         self.save_new(flash, hooks, &name[..n])
     }
 
@@ -1043,6 +1055,26 @@ impl Slots {
             return Err(FLASH_ERROR);
         }
         Ok(())
+    }
+
+    /// Installs a firmware package (a clean install, after saving what's on the unit), then makes it a slot named after
+    /// the package, which the unit then belongs to: its changes go there from then on.
+    pub fn install(&mut self, flash: &impl Nor, hooks: &mut impl Hooks, index: usize) -> Result<(), Error> {
+        if index >= self.count || !self.list[index].package {
+            return Err(PACKAGE_DAMAGED);
+        }
+        let id = self.list[index].id;
+        self.load(flash, hooks, index)?;
+        let index = self.slot_with(&id).ok_or(PACKAGE_DAMAGED)?;
+        let mut name = [0u8; SLOT_NAME_MOST + 1];
+        let n = self.list[index].name().len();
+        name[..n].copy_from_slice(self.list[index].name());
+        self.save_new(flash, hooks, &name[..n])
+    }
+
+    /// The slots, which come first in the list; the firmware files follow.
+    pub fn slot_count(&self) -> usize {
+        self.list[..self.count].iter().take_while(|slot| !slot.package).count()
     }
 
     /// Saves what's on the unit, then writes this slot to it. Only returns with no error once it's all done.
