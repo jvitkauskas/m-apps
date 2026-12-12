@@ -60,6 +60,54 @@ def parse(data):
     return image, count
 
 
+def crc16(data, r=0):
+    for b in data:
+        r ^= b << 8
+        for _ in range(8):
+            r = (r << 1 ^ (0x1021 if r & 0x8000 else 0)) & 0xffff
+    return r
+
+
+def enc(data, state=0xffff):
+    out = bytearray(data)
+    for i in range(len(out)):
+        out[i] ^= state & 255
+        state = (state << 1 ^ (0x1021 if state & 0x8000 else 0)) & 0xffff
+    return bytes(out)
+
+
+def package(identity, members, prefix=36):
+    """A firmware package (.fwsc) as M-VAVE's and fm1-base's: members are (type, name, data, flash address or None)."""
+    BLOCK, KEEP = 48, 47
+    files, at = [], 0x400
+    for kind, name, data, address in members:
+        files.append((kind, name, data, address, at))
+        at = (at + len(data) + 31) & ~31
+    image = bytearray(at)
+    entries = b''
+    for kind, name, data, address, off in files:
+        image[off:off+len(data)] = data
+        e = bytearray(80)
+        e[0:2] = kind.to_bytes(2, 'little')
+        e[4:6] = crc16(data).to_bytes(2, 'little')
+        e[8:12] = off.to_bytes(4, 'little')
+        e[12:16] = len(data).to_bytes(4, 'little')
+        if address is not None:
+            e[0x14:0x18] = address.to_bytes(4, 'little')
+        e[64:64+len(name)] = name.encode()
+        entries += enc(e)
+    image[64:64+len(entries)] = entries
+    head = bytearray(64)
+    head[2:4] = crc16(entries).to_bytes(2, 'little')
+    head[4:8] = len(image).to_bytes(4, 'little')
+    head[8:10] = len(files).to_bytes(2, 'little')
+    head[0:2] = crc16(head[2:]).to_bytes(2, 'little')
+    image[0:64] = enc(head)
+    name = identity.encode()
+    markers = [(c+i+1) & 255 for i, c in enumerate(name)] + [0x7d]*(prefix-len(name))
+    return b''.join(bytes(image[i*KEEP:(i+1)*KEEP])+bytes([m]) for i, m in enumerate(markers))+bytes(image[prefix*KEEP:])
+
+
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     host = host_build('slots_host')
@@ -266,5 +314,81 @@ with tempfile.TemporaryDirectory() as folder:
         assert restorable(get_flash()) == target, cut
         assert facts(line)['pending'] == '-' and facts(line)['here'] == 'Two', (cut, line)
         assert restorable(slot('One')) == restorable(settings), f'what was on the unit is lost, cut at {cut}'
+        assert facts(line)['slots'] == 'One|Two|', (cut, line)
         fsck(after_cut=True)
+
+    # Firmware packages (.fwsc) on the card are clean installs: flash.bin from the firmware's first sector and the
+    # regions at their addresses, and the rest of the firmware's part erased. What's outside it stays.
+    blank()
+    unit = firmware('A', settings=0x44)
+    set_flash(unit)
+    new = bytearray(rng.randbytes(0x93000))
+    new[FIRST:FIRST+SECTOR] = b'GOODPKG'.ljust(SECTOR, b'.')
+    res = rng.randbytes(0x2800)
+    good = package('SMK-37 Pro_016', [(0, 'flash.bin', bytes(new), None), (100, 'ota.bin', rng.randbytes(0x3000), None),
+                                      (101, 'res.bin', res, 0xd0000)])
+    subprocess.run([MMD, '-i', card, '::/MBOOT', '::/MBOOT/SLOTS', f'::/{FOLDER}'], check=True, capture_output=True, env=ENV)
+
+    def put(name, data):
+        (folder/'pkg').write_bytes(data)
+        subprocess.run([MCOPY, '-o', '-i', card, folder/'pkg', f'::/{FOLDER}/{name}'], check=True, capture_output=True, env=ENV)
+
+    put('New firmware 1.0.fwsc', good)
+    put('Other model.fwsc', package('FM-1_015', [(0, 'flash.bin', bytes(new), None)], prefix=20))
+    line = run('list')
+    assert facts(line)['slots'] == 'New firmware 1.0|Other model|' and facts(line)['here'] == '-', line
+    assert run('load', 'Other model', expect=3).startswith('error FIRMWARE FILE IS DAMAGED')
+    bad = bytearray(good)
+    bad[0x30000] ^= 1
+    put('Bad.fwsc', bytes(bad))
+    keep_flash = get_flash()
+    assert run('load', 'Bad', expect=3).startswith('error FIRMWARE FILE IS DAMAGED')
+    assert get_flash() == keep_flash
+    run('delete', 'Bad')
+    run('delete', 'Other model')
+    line = run('load', 'New firmware 1.0')
+    fsck()
+    now = get_flash()
+    expect = bytearray(unit)
+    for at in range(FIRST, END, SECTOR):
+        if in_scope(at):
+            expect[at:at+SECTOR] = b'\xff'*SECTOR
+    expect[FIRST:0x93000] = new[FIRST:]
+    expect[0xd0000:0xd0000+len(res)] = res
+    assert now == bytes(expect), 'flash.bin and the regions written, the rest of the scope erased, the rest kept'
+    # What was on the unit, in no slot, was saved first; the package is what's on the unit now.
+    assert facts(line)['slots'] == 'New firmware 1.0|Saved|' and facts(line)['here'] == 'New firmware 1.0', line
+    assert restorable(slot('Saved')) == restorable(unit)
+    # Once its settings change, the package no longer holds what's on the unit, and a load back saves them.
+    changed = bytearray(now)
+    changed[0xe0000:0xe1000] = b'\x21'*SECTOR
+    set_flash(changed)
+    assert facts(run('list'))['here'] == '-'
+    line = run('load', 'Saved')
+    assert facts(line)['slots'] == 'New firmware 1.0|Saved|Saved 2|', line
+    assert restorable(slot('Saved 2')) == restorable(changed)
+    assert restorable(get_flash()) == restorable(unit)
+    # Loading it again writes nothing and saves nothing.
+    back = get_flash()
+    run('load', 'New firmware 1.0')
+    same = get_flash()
+    line = run('load', 'New firmware 1.0')
+    assert get_flash() == same and facts(line)['slots'] == 'New firmware 1.0|Saved|Saved 2|', line
+    set_flash(back)
+    # The power goes during a package's load: trying again finishes it.
+    base_card, base_flash = card.read_bytes(), get_flash()
+    total = int(run('load', 'New firmware 1.0').split('\t')[0].split()[1])
+    for cut in sorted({*range(0, 6), *range(total-10, total), *rng.sample(range(total), 30)}):
+        card.write_bytes(base_card)
+        flash.write_bytes(base_flash)
+        run('load', 'New firmware 1.0', cut=cut, expect=42)
+        fsck(after_cut=True)
+        line = run('load', 'New firmware 1.0')
+        assert facts(line)['pending'] == '-' and facts(line)['here'] == 'New firmware 1.0', (cut, line)
+        assert get_flash() == bytes(expect), cut
+        assert facts(line)['slots'] == 'New firmware 1.0|Saved|Saved 2|', (cut, line)
+    run('delete', 'New firmware 1.0')
+    line = run('list')
+    assert facts(line)['slots'] == 'Saved|Saved 2|', line
+    fsck()
 print('slots OK')
