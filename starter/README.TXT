@@ -7,7 +7,7 @@ The same files work on an FM-1 and on an SMK-37.
 You need
 - A unit with an m-card board (https://jvitkauskas.github.io/m-apps/card/),
   or a card slot wired by hand.
-- m-bootloader 2.3 or newer on it, 3.0 being the latest:
+- m-bootloader 2.3 or newer on it:
   https://github.com/jvitkauskas/m-bootloader
 - An SD card formatted FAT32.
 
@@ -24,6 +24,11 @@ m-bootloader's menu, SD CARD is at the top: choose it, and the launcher shows
 the apps.
 
 The apps
+- Card Share lets a computer open the card over WiFi. Choose a network in
+  the WiFi app, start Card Share and connect as a guest at the address
+  shown on the screen. Press REC to stop sharing.
+  Use only on a trusted network. Anyone on it can read and write the card,
+  including WIFI.TXT, while Card Share is running.
 - MP3 Player: plays the MP3 files in the card's root.
 - Slots: keeps firmware and its settings on the card, and swaps between them.
 - Unbricker: repairs a broken FM-1 or SMK-37 with this unit and a USB-C cable.

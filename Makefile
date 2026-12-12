@@ -209,7 +209,7 @@ share_LICENSES := LICENSES/Apache-2.0.txt LICENSES/OFL-1.1-Barlow.txt apps/share
 notice = sed 's|@SOURCE@|$(SOURCE)|' apps/$(1)/NOTICE.TXT > $(2); for l in $($(1)_LICENSES); do printf '\n' >> $(2); cat $$l >> $(2); done
 
 # make card BOARD=smk37: build/smk37/card/MBOOT, the launcher and these apps in their folders, to copy to a card.
-CARD_APPS := hello usbdisk slots tone mp3 unbrick wifi
+CARD_APPS := hello usbdisk slots tone mp3 unbrick wifi share
 card: build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN $(foreach a,$(CARD_APPS),build/$(BOARD)/$(a).app)
 	rm -rf build/$(BOARD)/card
 	mkdir -p build/$(BOARD)/card/MBOOT/APPS
@@ -223,7 +223,7 @@ card: build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN $(foreach a,$(CARD_APPS)
 # make starter: build/release/m-apps-sd-card.zip, a first card for someone new to m-apps, for either unit: the
 # launcher and STARTER_APPS, all one build for both (build/any), with starter/README.TXT and a sample /WIFI.TXT
 # (starter/WIFI.TXT), to unpack onto a FAT32 card's root. Made the same way each time (tools/card_zip.py).
-STARTER_APPS := mp3 slots unbrick usbdisk wifi
+STARTER_APPS := mp3 slots unbrick usbdisk wifi share
 starter:
 	$(MAKE) card BOARD=any CARD_APPS="$(STARTER_APPS)"
 	cp starter/README.TXT starter/WIFI.TXT build/any/card/

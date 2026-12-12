@@ -4,7 +4,7 @@ Programs that run from RAM on the M-VAVE FM-1 and SMK-37, without changing the f
 
 An app is one file. The same file can be started from an SD card, over MIDI, or with M-Flasher's `run-ram`. The format and the rules are in [m-bootloader's SPEC, §11.8](https://github.com/jvitkauskas/m-bootloader/blob/main/docs/SPEC.md).
 
-**Status:** early. `hello` and `usbdisk` have run on an FM-1 and an SMK-37, and the `picker` launcher on an SMK-37. There are no releases yet: build from source, or take the starter card from a CI run (see `picker` below).
+**Status:** early. `hello` and `usbdisk` have run on an FM-1 and an SMK-37, and the `picker` launcher on an SMK-37. Download the [latest starter card](https://github.com/jvitkauskas/m-apps/releases/latest/download/m-apps-sd-card.zip) or build from source (see `picker` below).
 
 - **`run-ram`:** `make run` below uses this. It needs M-Flasher 0.9.2 or newer.
 - **MIDI:** m-bootloader 2.2's MIDI mode and RAM stage can load and run an app, but nothing public sends one yet. M-Flasher's page has no button for it.
@@ -152,9 +152,9 @@ Each app has a folder of its own in `/MBOOT/APPS`, as the Homebrew Channel has t
 /MBOOT/APPS/MP3/...            the app's own files
 ```
 
-`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick and wifi. Copy it to the card's root.
+`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi and share. Copy it to the card's root.
 
-**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher and the MP3 player, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
+**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, MP3 Player, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
 
 `META.TXT` is plain text, lines of `key=value`, and every line is optional:
 
@@ -292,7 +292,7 @@ Tested on both boards from `run-ram`: an open network gave an address in about 3
 
 ### share
 
-Card Share: the unit's SD card as a network drive, over WiFi. It joins the network `WIFI.TXT` says to use (see `wifi`), and serves the card over SMB, so a computer on the same network mounts it as a drive: in Finder, Go > Connect to Server, `smb://fm-1.local`, as a guest. Copying samples to the card then needs no cable and no card taken out, and pages that open a folder on the computer (Chrome's `showDirectoryPicker`) can open the card. It needs a card mod, and `picker` to start it: `make card CARD_APPS=share` puts it in `/MBOOT/APPS/SHARE`. REC leaves.
+Card Share: the unit's SD card as a network drive, over WiFi. It joins the network `WIFI.TXT` says to use (see `wifi`), and serves the card over SMB, so a computer on the same network mounts it as a drive: in Finder, Go > Connect to Server, `smb://fm-1.local`, as a guest. Copying samples to the card then needs no cable and no card taken out, and pages that open a folder on the computer (Chrome's `showDirectoryPicker`) can open the card. Start Card Share from the launcher on a unit with a card mod. The starter card and `make card` include it in `/MBOOT/APPS/SHARE`. Press REC to stop sharing.
 
 - **The screen** is in the launcher's look, after USB Disk's: the card, waves and a laptop, and below them the address to type (`smb://fm-1.local`, or the IP address) and where to type it, then, once a computer is connected, what's moving, how fast and how much so far. The waves move away from the card in blue while it's read, and towards it in orange while it's written. The app has no room for the canvas's picture, so it draws what changed again in strips of 32 rows (`apps/share/look.rs`). The pictures and the icon are made by `apps/share/art.py`.
 - **Joining** is tried again every few seconds until it works or REC is pressed, unless the password is wrong or the network isn't one it can join.
