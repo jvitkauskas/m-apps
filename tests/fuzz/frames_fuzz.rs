@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! libFuzzer: what the radio hears, on any bytes, as apps/wifi/net.rs hands it on: a beacon or probe response
 //! (frames.rs), a data frame through the length check to the IP layer (wifi_ip.rs: ARP, DHCP, UDP), and a WPA2 key
-//! message or a management response to the station (wifi_sta.rs). Nothing may read outside the frame (a slice's bounds
-//! check panics). The first byte picks the IP layer's and the station's states. Off the unit, the station's writes to
+//! message or a management response to the station (wifi_sta.rs). With a server's TCP and mDNS on (apps/share, net.rs's
+//! serve), what tcp_segment and udp_datagram pick out of it. Nothing may read outside the frame (a slice's bounds check
+//! panics). The first byte picks the IP layer's and the station's states. Off the unit, the station's writes to
 //! the MAC go nowhere (wifi_sta.rs's `mac`).
 #![no_main]
 #[macro_use]
@@ -68,6 +69,17 @@ fuzz!(|data| {
     ip.ip = if state & 8 != 0 { 0xc0a8_0105 } else { 0 };
     ip.udp_rx = Some(udp_rx);
     ip.bind(5353);
+    // net.rs's serve: TCP and mDNS on, once joined.
+    ip.tcp = state & 4 != 0;
+    ip.mdns = state & 4 != 0;
+    if f.len() >= 32 && f[0] & 0x0c == 0x08 && ip.early_filter(f) {
+        if let Some((_, seg)) = ip.tcp_segment(f) {
+            assert!(ip.tcp && inside(seg, f));
+        }
+        if let Some((_, _, _, _, payload)) = ip.udp_datagram(f) {
+            assert!(inside(payload, f));
+        }
+    }
     if f.len() >= 32 && f[0] & 0x0c == 0x08 {
         let header = if f[0] & 0x80 != 0 { 26 } else { 24 };
         if f.len() >= header + 8 && ip.early_filter(f) && frames::lengths_fit(&f[header + 6..]) {

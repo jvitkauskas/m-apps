@@ -1,0 +1,26 @@
+Card Share, from m-apps: https://github.com/jvitkauskas/m-apps
+This file was built from @SOURCE@
+
+Card Share's own code (apps/share: the SMB server, its TCP, the card's files by path) is MPL-2.0,
+Copyright (C) 2026 Charles Vestal. The MPL-2.0 is at https://mozilla.org/MPL/2.0/ and in the source as
+LICENSES/MPL-2.0.txt.
+
+These parts are MPL-2.0 too. Their source is in m-apps at the address above.
+- The radio's start-up and WiFi path (apps/wifi/bsp/), from w0ts/fm1-base
+  (https://github.com/w0ts/fm1-base) and felucca-bsp (https://github.com/hugelton/felucca-bsp),
+  and the WPA2 station, its crypto and the IP layer (apps/wifi/wifi_sta.rs, wifi_crypto.rs,
+  wifi_ip.rs), from Optimist (https://github.com/w0ts/optimist). Some are offered as
+  "GPL-3.0-only OR MPL-2.0" and are taken here under MPL-2.0.
+    Copyright (C) 2026 Henri David (hdavid), Optimist
+    Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+    Copyright (C) 2026 Charles Vestal
+- Joining a network (apps/wifi/net.rs), after fm1-base's device/wifi_own.c,
+  Copyright (C) 2026 Henri David (hdavid), Optimist.
+
+The list of networks (apps/wifi/wifilist.rs), the hardware SHA-1 and the pictures of the card and the
+laptop (apps/usbdisk/art.py) are MIT, Copyright (c) 2026 Julius Vitkauskas.
+
+The text is drawn in Barlow Semi Condensed, under the SIL Open Font License 1.1, below.
+
+FatFs (apps/share/c/fatfs), the FAT file system, is ChaN's, under its own licence, below.
+The radio's coexistence tables and calibration (Apache-2.0) are JieLi's; the licence is below.

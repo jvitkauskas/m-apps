@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Runs apps/slots' logic on the computer, with a card image and a flash image. See tests/slots_test.py.
 //!
-//! card, flash, cut after this many changes or -1, then: list | save NAME | load NAME | delete NAME
+//! card, flash, cut after this many changes or -1, then: list | save NAME | load NAME | install NAME | delete NAME
 // The screens' half of the app isn't here, so some of slotfile goes unused.
 #[allow(dead_code)]
 #[path = "../apps/slots/slotfile.rs"]
@@ -16,8 +16,11 @@ use std::sync::{Mutex, OnceLock};
 
 const UID: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 const JEDEC: u32 = 0x85_6014;
-/// The board the test runs as: the SMK-37, whose kept sectors in the middle of the flash a load must leave alone.
-const BOARD: u32 = 2;
+/// The board the test runs as: the SMK-37, whose kept sectors in the middle of the flash a load must leave alone, or
+/// the FM-1 with SLOTS_BOARD=1 (for real FM-1 packages).
+fn board() -> u32 {
+    std::env::var("SLOTS_BOARD").ok().and_then(|b| b.parse().ok()).unwrap_or(2)
+}
 
 static CARD_SECTORS: AtomicU32 = AtomicU32::new(0);
 static OPS: AtomicI64 = AtomicI64::new(0);
@@ -72,9 +75,9 @@ fn write_hook(sector: u32) -> bool {
 /// The unit's flash, as an image.
 struct TestFlash;
 
-/// Only the app area, and never what's kept.
+/// Only the app area, and never what's kept (the SMK-37's).
 fn writable(address: u32) -> bool {
-    (0x4000..0xf_f000).contains(&address) && !(0xc_0000..0xc_2000).contains(&address)
+    (0x4000..0xf_f000).contains(&address) && (board() != 2 || !(0xc_0000..0xc_2000).contains(&address))
 }
 
 impl Flash for TestFlash {
@@ -137,14 +140,19 @@ impl Hooks for Check {
     }
 }
 
-fn named(s: &Slots, name: &str) -> usize {
-    match s.list[..s.count].iter().position(|slot| slot.name() == name.as_bytes()) {
+/// A slot, or with package, a firmware file, by name (a slot can have its firmware file's name).
+fn named_as(s: &Slots, name: &str, package: bool) -> usize {
+    match s.list[..s.count].iter().position(|slot| slot.name() == name.as_bytes() && slot.package == package) {
         Some(i) => i,
         None => {
             println!("no slot {name}");
             save_and_exit(4)
         }
     }
+}
+
+fn named(s: &Slots, name: &str) -> usize {
+    named_as(s, name, false)
 }
 
 fn shown(s: &Slots, index: Option<usize>) -> String {
@@ -173,7 +181,7 @@ fn main() {
     let sectors = CARD_SECTORS.load(Ordering::Relaxed);
 
     let mut s = Box::new(Slots::new());
-    let mut error = s.open(sectors, &UID, JEDEC, BOARD).err();
+    let mut error = s.open(sectors, &UID, JEDEC, board()).err();
     let what = args[4].as_str();
     if error.is_none() {
         error = match what {
@@ -182,8 +190,17 @@ fn main() {
                 let i = named(&s, &args[5]);
                 s.load(&TestFlash, &mut Check, i).err()
             }
-            "delete" => {
-                let i = named(&s, &args[5]);
+            // A firmware file's install without making its slot, as when the power goes just after it.
+            "load-file" => {
+                let i = named_as(&s, &args[5], true);
+                s.load(&TestFlash, &mut Check, i).err()
+            }
+            "install" => {
+                let i = named_as(&s, &args[5], true);
+                s.install(&TestFlash, &mut Check, i).err()
+            }
+            "delete" | "delete-file" => {
+                let i = named_as(&s, &args[5], what == "delete-file");
                 s.delete(i).err()
             }
             _ => None,
@@ -195,7 +212,7 @@ fn main() {
     }
     // Read it all again, as the unit would after a restart.
     let mut s = Box::new(Slots::new());
-    if let Err(e) = s.open(sectors, &UID, JEDEC, BOARD) {
+    if let Err(e) = s.open(sectors, &UID, JEDEC, board()) {
         println!("error {e}");
         save_and_exit(3);
     }

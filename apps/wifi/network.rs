@@ -45,6 +45,9 @@ pub const STEP_JOINING: u8 = 3;
 pub const STEP_ADDRESS: u8 = 4;
 pub const STEPS: u8 = 5;
 
+/// Why a join failed, when trying again won't help.
+pub const WRONG_PASSWORD: &str = "Wrong password";
+
 /// How a join went.
 #[derive(Clone, Copy, Default)]
 pub struct Joined {

@@ -4,6 +4,8 @@
 //! - ARP: answering for our address, and the addresses of those that send us one
 //! - DHCP client state machine (Discover -> Offer -> Request -> Ack / Bound)
 //! - UDP: up to PORTS ports bound, their datagrams (unicast, broadcast) to one receive hook, and datagrams sent
+//! - TCP, with `tcp` on: segments to our address let through the filter, picked out (tcp_segment) and framed
+//!   (tcp_frame) for apps/share's tcp.rs
 //! - an early drop filter right after the RX DMA
 //!
 //! From Optimist's wifi/wifi_ip.c, without its access point, ad-hoc and multicast (IGMP) modes:
@@ -14,6 +16,12 @@ pub const DHCP_PORT_SERVER: u16 = 67;
 pub const DHCP_PORT_CLIENT: u16 = 68;
 /// UDP ports bound at once.
 pub const PORTS: usize = 4;
+/// mDNS: its port and group (RFC 6762).
+pub const MDNS_PORT: u16 = 5353;
+pub const MDNS_GROUP: u32 = 0xE000_00FB;
+/// Where a TCP segment starts in a frame tcp_frame() builds: after the 802.11 header, LLC/SNAP and IPv4.
+#[allow(dead_code)] // (apps/share)
+pub const TCP_AT: usize = 24 + 8 + 20;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dhcp {
@@ -72,6 +80,10 @@ pub struct WifiIp {
     /// True: our data frames carry the Protected bit (keys installed: the MAC encrypts).
     pub protect: bool,
     pub rand: Option<Rand>,
+    /// True: TCP segments to our address are let through early_filter (tcp_segment picks them out).
+    pub tcp: bool,
+    /// True: mDNS (UDP 5353, to us or to 224.0.0.251) is let through early_filter (udp_datagram picks it out).
+    pub mdns: bool,
 }
 
 fn write_u16_be(p: &mut [u8], v: u16) {
@@ -127,6 +139,8 @@ impl WifiIp {
             tx_seq: 0,
             protect: false,
             rand,
+            tcp: false,
+            mdns: false,
         }
     }
 
@@ -217,6 +231,10 @@ impl WifiIp {
                 if ip_pkt[0] >> 4 != 4 {
                     return false;
                 }
+                // TCP (Protocol 6) to our address, when it's taken.
+                if ip_pkt[9] == 6 {
+                    return self.tcp && our_ip != 0 && read_u32_be(&ip_pkt[16..]) == our_ip;
+                }
                 // UDP (Protocol 17)
                 if ip_pkt[9] == 17 {
                     let ihl = usize::from(ip_pkt[0] & 0x0F) * 4;
@@ -228,6 +246,10 @@ impl WifiIp {
                     let dst_ip = read_u32_be(&ip_pkt[16..]);
                     // DHCP Client (Port 68)
                     if dport == DHCP_PORT_CLIENT {
+                        return true;
+                    }
+                    // mDNS, when it's taken
+                    if self.mdns && dport == MDNS_PORT && (dst_ip == our_ip || dst_ip == MDNS_GROUP) {
                         return true;
                     }
                     // A bound port: to us, or broadcast.
@@ -268,6 +290,11 @@ impl WifiIp {
     fn get_dst_mac(&self, dst_ip: u32) -> [u8; 6] {
         if dst_ip == 0xFFFF_FFFF {
             return [0xFF; 6];
+        }
+        if dst_ip & 0xF000_0000 == 0xE000_0000 {
+            // Multicast: 01:00:5E and the address's low 23 bits.
+            let b = dst_ip.to_be_bytes();
+            return [0x01, 0x00, 0x5E, b[1] & 0x7F, b[2], b[3]];
         }
         if let Some(mac) = self.arp_lookup(dst_ip) {
             return mac;
@@ -326,6 +353,66 @@ impl WifiIp {
         self.build_udp(&dst_mac, dst_ip, src_port, dst_port, payload, tx)
     }
 
+    #[allow(dead_code)] // (apps/share, as the two below)
+    /// A TCP segment to our address in a frame: its source address and the segment (header and data, as long as the
+    /// IPv4 header says), or None.
+    pub fn tcp_segment<'a>(&self, frame: &'a [u8]) -> Option<(u32, &'a [u8])> {
+        let hlen = if *frame.first()? & 0x80 != 0 { 26 } else { 24 };
+        let llc = frame.get(hlen..)?;
+        if llc.len() < 8 + 20 || llc[..3] != [0xAA, 0xAA, 0x03] || read_u16_be(&llc[6..]) != 0x0800 {
+            return None;
+        }
+        let ip = &llc[8..];
+        let ihl = usize::from(ip[0] & 0x0F) * 4;
+        let total = usize::from(read_u16_be(&ip[2..]));
+        if ip[0] >> 4 != 4 || ip[9] != 6 || ihl < 20 || total <= ihl || self.ip == 0 || read_u32_be(&ip[16..]) != self.ip {
+            return None;
+        }
+        Some((read_u32_be(&ip[12..]), ip.get(ihl..total)?))
+    }
+
+    #[allow(dead_code)]
+    /// A UDP datagram in a frame: its source address and port, its destination address and port, its payload (as long
+    /// as the UDP header says), or None.
+    pub fn udp_datagram<'a>(&self, frame: &'a [u8]) -> Option<(u32, u16, u32, u16, &'a [u8])> {
+        let hlen = if *frame.first()? & 0x80 != 0 { 26 } else { 24 };
+        let llc = frame.get(hlen..)?;
+        if llc.len() < 8 + 28 || llc[..3] != [0xAA, 0xAA, 0x03] || read_u16_be(&llc[6..]) != 0x0800 {
+            return None;
+        }
+        let ip = &llc[8..];
+        let ihl = usize::from(ip[0] & 0x0F) * 4;
+        if ip[0] >> 4 != 4 || ip[9] != 17 || ihl < 20 {
+            return None;
+        }
+        let udp = ip.get(ihl..)?;
+        let n = usize::from(read_u16_be(udp.get(4..6)?));
+        let payload = udp.get(8..n)?;
+        Some((read_u32_be(&ip[12..]), read_u16_be(udp), read_u32_be(&ip[16..]), read_u16_be(&udp[2..]), payload))
+    }
+
+    #[allow(dead_code)]
+    /// The 802.11, LLC/SNAP and IPv4 headers around the TCP segment at tx[TCP_AT..], tcp_len bytes long with its
+    /// checksum in: the frame's length.
+    pub fn tcp_frame(&mut self, dst_ip: u32, tcp_len: usize, tx: &mut [u8]) -> u32 {
+        let dst_mac = self.get_dst_mac(dst_ip);
+        let off = self.build_80211_data_hdr(&dst_mac, 0x0800, tx);
+        let (tx_seq, ip_our) = (self.tx_seq, self.ip);
+        let ip_hdr = &mut tx[off..off + 20];
+        ip_hdr.fill(0);
+        ip_hdr[0] = 0x45;
+        write_u16_be(&mut ip_hdr[2..], (20 + tcp_len) as u16);
+        write_u16_be(&mut ip_hdr[4..], tx_seq);
+        write_u16_be(&mut ip_hdr[6..], 0x4000);
+        ip_hdr[8] = 64;
+        ip_hdr[9] = 6;
+        write_u32_be(&mut ip_hdr[12..], ip_our);
+        write_u32_be(&mut ip_hdr[16..], dst_ip);
+        let sum = ip_chksum(ip_hdr);
+        write_u16_be(&mut ip_hdr[10..], sum);
+        (off + 20 + tcp_len) as u32
+    }
+
     fn build_dhcp_msg(&mut self, msg_type: u8, req_ip: u32, srv_ip: u32, tx: &mut [u8]) -> u32 {
         let off = self.build_80211_data_hdr(&[0xFF; 6], 0x0800, tx);
         let (xid, mac) = (self.dhcp_xid, self.mac);
@@ -349,8 +436,10 @@ impl WifiIp {
         dhcp[2] = 0x06;
         dhcp[3] = 0x00;
         write_u32_be(&mut dhcp[4..], xid);
-        // Broadcast flag
-        write_u16_be(&mut dhcp[10..], 0x8000);
+        // The broadcast flag, every other try. A broadcast answer is sent once, so a weak signal loses it, where one to
+        // our MAC is sent again until we acknowledge it. So that's asked for first, and broadcast for a server that
+        // can't.
+        write_u16_be(&mut dhcp[10..], if self.dhcp_retries & 1 != 0 { 0x8000 } else { 0 });
         dhcp[28..34].copy_from_slice(&mac);
         // Magic Cookie (0x63, 0x82, 0x53, 0x63)
         dhcp[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);

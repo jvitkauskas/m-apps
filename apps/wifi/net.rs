@@ -10,10 +10,12 @@ use crate::bsp::fm1_cc::{rd, wr};
 use crate::bsp::fm1_time::{self, TICKS_PER_US, ticks};
 use crate::bsp::fm1_wifi::{self as wifi, Buf};
 use crate::frames;
-use crate::network::{Ap, Joined, OPEN, OTHER, STEP_ADDRESS, STEP_FINDING, STEP_JOINING, STEP_KEY, STEP_RADIO, STEPS};
+use crate::network::{
+    Ap, Joined, OPEN, OTHER, STEP_ADDRESS, STEP_FINDING, STEP_JOINING, STEP_KEY, STEP_RADIO, STEPS, WRONG_PASSWORD,
+};
 use crate::sha1hw;
 use crate::wifi_crypto::PmkJob;
-use crate::wifi_ip::WifiIp;
+use crate::wifi_ip::{TCP_AT, WifiIp};
 use crate::wifi_sta::{self, Sta, State as Station};
 use kit::hw::sync_cpu;
 use kit::log::Hex;
@@ -98,6 +100,9 @@ pub struct State {
     /// Probe responses naming it: whether asking by name is heard.
     answers: u32,
     probe_seq: u16,
+    /// The access point told us to go (deauthentication, disassociation) while serving.
+    #[allow(dead_code)] // (read by apps/share)
+    lost: bool,
 }
 
 static STATE: Global<State> = Global::new(State {
@@ -117,6 +122,7 @@ static STATE: Global<State> = Global::new(State {
     found: Ap::new(),
     answers: 0,
     probe_seq: 0,
+    lost: false,
 });
 
 /// The radio, which the app takes once.
@@ -214,9 +220,15 @@ fn on_find(s: &mut State, want: &[u8], m: &[u8], rssi: i8) {
 
 fn on_join(s: &mut State, tx: &mut Tx, f: &[u8]) {
     let mut tx_len = 0;
-    if s.sta.state != Station::Connected && s.sta.rx_frame(f, frame_out(tx), &mut tx_len) == 1 && tx_len != 0 {
+    // Joined too: the AP may ask for the handshake's last message again.
+    if s.sta.rx_frame(f, frame_out(tx), &mut tx_len) == 1 && tx_len != 0 {
         send(&mut s.count, tx, tx_len);
     }
+}
+
+/// Whether a frame is the access point telling us to go (deauthentication, disassociation).
+fn sent_away(s: &State, f: &[u8]) -> bool {
+    f.len() >= 24 && (f[0] == 0xC0 || f[0] == 0xA0) && f[4..10] == s.mac && f[10..16] == s.found.bssid
 }
 
 fn on_data(s: &mut State, tx: &mut Tx, f: &[u8]) {
@@ -445,7 +457,7 @@ impl Radio {
                 return None;
             }
             // The AP checks our M2 with the key from the password: with the wrong one, it never sends M3.
-            why = if self.s.sta.state == Station::WaitM3 { "Wrong password" } else { "It didn't start the handshake" };
+            why = if self.s.sta.state == Station::WaitM3 { WRONG_PASSWORD } else { "It didn't start the handshake" };
         }
         // Associated, perhaps, but not joined: say so, rather than leave the router waiting.
         self.send(|s, b| s.sta.build_deauth(b));
@@ -526,18 +538,29 @@ impl Radio {
         self.send(|s, b| s.ip.dhcp_start(b));
         self.s.ip.dhcp_t0 = self.s.now_us();
         let t0 = self.s.now_ms();
+        let (mut offered, mut away) = (false, false);
         while self.s.ip.ip == 0 {
-            self.receive(8, &mut on_data_rx);
+            self.receive(8, &mut |s, tx, f, _| {
+                away |= sent_away(s, f);
+                on_data(s, tx, f);
+            });
+            offered |= self.s.ip.dhcp_offered_ip != 0;
             self.send(|s, b| {
                 let now = s.now_us();
                 s.ip.poll(now, b)
             });
-            if self.s.now_ms().wrapping_sub(t0) > DHCP_MS {
+            if away || self.s.now_ms().wrapping_sub(t0) > DHCP_MS {
                 let (c, ip) = (self.s.count, &self.s.ip);
-                log!("no address: ", c.frames, " frames, ", c.data, " data, ", c.ours, " ours, ", c.ip, " to IP; ", c.sent,
+                log!("no address", if away { " (sent away)" } else { "" }, ": ", c.frames, " frames, ", c.data, " data, ", c.ours, " ours, ", c.ip, " to IP; ", c.sent,
                     " sent, ", c.send_errors, " send errors; DHCP state ", ip.dhcp_state as u32, ", ", ip.dhcp_retries,
                     " tries");
-                return Some("Joined, but no address");
+                return Some(if away {
+                    "Sent away by the router"
+                } else if offered {
+                    "Address offered, then lost"
+                } else {
+                    "No answer about an address"
+                });
             }
             app::feed();
         }
@@ -581,11 +604,99 @@ impl Radio {
     }
 }
 
-/// on_data and on_join, as receive() hands frames on.
-fn on_data_rx(s: &mut State, tx: &mut Tx, f: &[u8], _rssi: i8) {
-    on_data(s, tx, f);
+/// The way out for TCP's segments while serving (apps/share): their place in the transmit frame, and sending one.
+/// (What follows is for an app serving on the network: the WiFi app itself doesn't use it.)
+#[allow(dead_code)]
+pub struct Segments<'a> {
+    s: &'a mut State,
+    tx: &'a mut Tx,
 }
 
+#[allow(dead_code)]
+impl Segments<'_> {
+    /// The segment's place in the frame, max bytes at most.
+    pub fn room(&mut self, max: usize) -> &mut [u8] {
+        let f = frame_out(self.tx);
+        let end = (TCP_AT + max).min(f.len());
+        &mut f[TCP_AT..end]
+    }
+
+    /// The segment at room(), len bytes, out to dst in its frame.
+    pub fn out(&mut self, dst: u32, len: usize) {
+        let n = self.s.ip.tcp_frame(dst, len, frame_out(self.tx));
+        send(&mut self.s.count, self.tx, n);
+    }
+
+    /// A UDP datagram out (a multicast group's address goes to its MAC).
+    pub fn udp(&mut self, src_port: u16, dst: u32, dst_port: u16, payload: &[u8]) {
+        let n = self.s.ip.send_udp(src_port, dst, dst_port, payload, frame_out(self.tx));
+        send(&mut self.s.count, self.tx, n);
+    }
+}
+
+#[allow(dead_code)]
+impl Radio {
+    /// Our address, 0 with none.
+    pub fn address(&self) -> u32 {
+        self.s.ip.ip
+    }
+
+    pub fn now_ms(&mut self) -> u32 {
+        self.s.now_ms()
+    }
+
+    /// Once joined, for a server: TCP segments to our address let through, and mDNS.
+    pub fn take_tcp(&mut self) {
+        self.s.ip.tcp = true;
+        self.s.ip.mdns = true;
+        self.s.lost = false;
+    }
+
+    /// Whether the access point told us to go since take_tcp().
+    pub fn lost(&self) -> bool {
+        self.s.lost
+    }
+
+    /// Serving, once joined: up to max frames waiting, each TCP segment to us to tcp (with the way out for what it
+    /// sends), each mDNS datagram to mdns (its source address and port, its payload), the rest as joining does (ARP,
+    /// DHCP, a new group key); then DHCP's timers (a lease renewed).
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
+    pub fn serve(&mut self, max: u32, tcp: &mut dyn FnMut(&mut Segments, u32, &[u8]),
+        mdns: &mut dyn FnMut(&mut Segments, u32, u16, &[u8])) {
+        self.receive(max, &mut |s, tx, f, _| {
+            let len = f.len();
+            if sent_away(s, f) {
+                s.lost = true;
+                return;
+            }
+            if len >= 32 && f[0] & 0x0C == 0x08 && s.ip.early_filter(f)
+                && let Some((src, seg)) = s.ip.tcp_segment(f)
+            {
+                s.count.data += 1;
+                tcp(&mut Segments { s, tx }, src, seg);
+                return;
+            }
+            if len >= 32 && f[0] & 0x0C == 0x08 && s.ip.mdns
+                && let Some((src, sport, _, crate::wifi_ip::MDNS_PORT, payload)) = s.ip.udp_datagram(f)
+            {
+                mdns(&mut Segments { s, tx }, src, sport, payload);
+                return;
+            }
+            on_data(s, tx, f);
+        });
+        self.send(|s, b| {
+            let now = s.now_us();
+            s.ip.poll(now, b)
+        });
+    }
+
+    /// The way out for TCP's segments, between frames (its timers, what the app wrote).
+    pub fn segments(&mut self) -> Segments<'_> {
+        Segments { s: self.s, tx: &mut self.dma.tx }
+    }
+}
+
+/// on_join, as receive() hands frames on.
 fn on_join_rx(s: &mut State, tx: &mut Tx, f: &[u8], _rssi: i8) {
     on_join(s, tx, f);
 }
