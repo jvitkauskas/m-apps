@@ -5,4 +5,4 @@
 # register sequences keep the C's -O2 pace. WIFI_TEST=autotest builds the version that needs no keys (wifi_CFG and
 # wifi_DEPS, in the Makefile).
 wifi_OPT := $(RUST_OPT)
-APP_TESTS += tests/wifi_list_test.py tests/wifi_screens_test.py tests/wifi_join_test.py
+APP_TESTS += tests/wifi_list_test.py tests/wifi_screens_test.py tests/wifi_join_test.py tests/wifi_ip_test.py

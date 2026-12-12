@@ -15,7 +15,7 @@ use crate::network::{
 };
 use crate::sha1hw;
 use crate::wifi_crypto::PmkJob;
-use crate::wifi_ip::WifiIp;
+use crate::wifi_ip::{TCP_AT, WifiIp};
 use crate::wifi_sta::{self, Sta, State as Station};
 use kit::hw::sync_cpu;
 use kit::log::Hex;
@@ -100,6 +100,9 @@ pub struct State {
     /// Probe responses naming it: whether asking by name is heard.
     answers: u32,
     probe_seq: u16,
+    /// The access point told us to go (deauthentication, disassociation) while serving.
+    #[allow(dead_code)] // (read by apps/share)
+    lost: bool,
 }
 
 static STATE: Global<State> = Global::new(State {
@@ -119,6 +122,7 @@ static STATE: Global<State> = Global::new(State {
     found: Ap::new(),
     answers: 0,
     probe_seq: 0,
+    lost: false,
 });
 
 /// The radio, which the app takes once.
@@ -597,6 +601,98 @@ impl Radio {
         sync_cpu();
         self.s.started = false;
         log!("radio off");
+    }
+}
+
+/// The way out for TCP's segments while serving (apps/share): their place in the transmit frame, and sending one.
+/// (What follows is for an app serving on the network: the WiFi app itself doesn't use it.)
+#[allow(dead_code)]
+pub struct Segments<'a> {
+    s: &'a mut State,
+    tx: &'a mut Tx,
+}
+
+#[allow(dead_code)]
+impl Segments<'_> {
+    /// The segment's place in the frame, max bytes at most.
+    pub fn room(&mut self, max: usize) -> &mut [u8] {
+        let f = frame_out(self.tx);
+        let end = (TCP_AT + max).min(f.len());
+        &mut f[TCP_AT..end]
+    }
+
+    /// The segment at room(), len bytes, out to dst in its frame.
+    pub fn out(&mut self, dst: u32, len: usize) {
+        let n = self.s.ip.tcp_frame(dst, len, frame_out(self.tx));
+        send(&mut self.s.count, self.tx, n);
+    }
+
+    /// A UDP datagram out (a multicast group's address goes to its MAC).
+    pub fn udp(&mut self, src_port: u16, dst: u32, dst_port: u16, payload: &[u8]) {
+        let n = self.s.ip.send_udp(src_port, dst, dst_port, payload, frame_out(self.tx));
+        send(&mut self.s.count, self.tx, n);
+    }
+}
+
+#[allow(dead_code)]
+impl Radio {
+    /// Our address, 0 with none.
+    pub fn address(&self) -> u32 {
+        self.s.ip.ip
+    }
+
+    pub fn now_ms(&mut self) -> u32 {
+        self.s.now_ms()
+    }
+
+    /// Once joined, for a server: TCP segments to our address let through, and mDNS.
+    pub fn take_tcp(&mut self) {
+        self.s.ip.tcp = true;
+        self.s.ip.mdns = true;
+        self.s.lost = false;
+    }
+
+    /// Whether the access point told us to go since take_tcp().
+    pub fn lost(&self) -> bool {
+        self.s.lost
+    }
+
+    /// Serving, once joined: up to max frames waiting, each TCP segment to us to tcp (with the way out for what it
+    /// sends), each mDNS datagram to mdns (its source address and port, its payload), the rest as joining does (ARP,
+    /// DHCP, a new group key); then DHCP's timers (a lease renewed).
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
+    pub fn serve(&mut self, max: u32, tcp: &mut dyn FnMut(&mut Segments, u32, &[u8]),
+        mdns: &mut dyn FnMut(&mut Segments, u32, u16, &[u8])) {
+        self.receive(max, &mut |s, tx, f, _| {
+            let len = f.len();
+            if sent_away(s, f) {
+                s.lost = true;
+                return;
+            }
+            if len >= 32 && f[0] & 0x0C == 0x08 && s.ip.early_filter(f)
+                && let Some((src, seg)) = s.ip.tcp_segment(f)
+            {
+                s.count.data += 1;
+                tcp(&mut Segments { s, tx }, src, seg);
+                return;
+            }
+            if len >= 32 && f[0] & 0x0C == 0x08 && s.ip.mdns
+                && let Some((src, sport, _, crate::wifi_ip::MDNS_PORT, payload)) = s.ip.udp_datagram(f)
+            {
+                mdns(&mut Segments { s, tx }, src, sport, payload);
+                return;
+            }
+            on_data(s, tx, f);
+        });
+        self.send(|s, b| {
+            let now = s.now_us();
+            s.ip.poll(now, b)
+        });
+    }
+
+    /// The way out for TCP's segments, between frames (its timers, what the app wrote).
+    pub fn segments(&mut self) -> Segments<'_> {
+        Segments { s: self.s, tx: &mut self.dma.tx }
     }
 }
 

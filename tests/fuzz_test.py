@@ -117,7 +117,8 @@ def meta_seeds(folder):
         (folder/f'{path.parent.name}.txt').write_bytes(path.read_bytes())
 
 def frames_seeds(folder):
-    """A beacon with a name, a channel and an RSN element; a DHCP offer; an ARP request; an EAPOL key message."""
+    """A beacon with a name, a channel and an RSN element; a DHCP offer; a UDP datagram to 5353; a TCP segment to us (TCP
+    and mDNS on); an ARP request; an EAPOL key message."""
     rsn = bytes([48, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0])
     beacon = bytes([0x80, 0]) + bytes(14) + bytes([0x10, 0x20, 0x30, 0x40, 0x50, 0x60]) + bytes(12) + bytes([0x11, 0]) + \
         bytes([0, 4]) + b'Home' + bytes([3, 1, 6]) + rsn
@@ -138,6 +139,10 @@ def frames_seeds(folder):
     ipv4 = struct.pack('>BBHHHBBH4s4s', 0x45, 0, 20+len(dns), 0, 0, 64, 17, 0, bytes([192, 168, 1, 1]),
                        bytes([192, 168, 1, 5])) + dns
     (folder/'udp').write_bytes(b'\x08' + hdr + llc + b'\x08\x00' + ipv4)
+    tcp = struct.pack('>HHIIBBHHH', 51000, 445, 1, 0, 0x50, 0x02, 65535, 0, 0) + b'SMB'
+    ipv4 = struct.pack('>BBHHHBBH4s4s', 0x45, 0, 20+len(tcp), 0, 0, 64, 6, 0, bytes([192, 168, 1, 9]),
+                       bytes([192, 168, 1, 5])) + tcp
+    (folder/'tcp').write_bytes(b'\x0c' + hdr + llc + b'\x08\x00' + ipv4)
     arp = struct.pack('>HHBBH', 1, 0x800, 6, 4, 1) + bytes([0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 192, 168, 1, 1]) + \
         bytes(6) + bytes([192, 168, 1, 5])
     (folder/'arp').write_bytes(b'\x08' + hdr + llc + b'\x08\x06' + arp)
