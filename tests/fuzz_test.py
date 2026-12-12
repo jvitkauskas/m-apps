@@ -154,6 +154,138 @@ def frames_seeds(folder):
     key = bytes([2, 3, 0, 95, 2, 0x00, 0x8a, 0, 16]) + bytes(8) + bytes(range(32)) + bytes(16+8+8+16+2)
     (folder/'eapol').write_bytes(b'\x00' + hdr + llc + b'\x88\x8e' + key)
 
+def share_smb_seeds(folder):
+    """Whole sessions as tests/fuzz/share_smb_fuzz.rs reads them: a flags byte, then messages after 2-byte lengths.
+    Signing in and the card's files; srvsvc's shares list on IPC$; folders, renames and a compound chain; SMB1's
+    upgrade."""
+    def u16s(s):
+        return s.encode('utf-16-le')
+    def hdr(cmd, mid, tree=1, session=0, flags=0, nxt=0):
+        return b'\xfeSMB' + struct.pack('<HHIHHIIQIIQ16s', 64, 0, 0, cmd, 1, flags, nxt, mid, 0, tree, session, bytes(16))
+    def body(size, fixed, buf=b''):
+        b = bytearray(fixed)
+        struct.pack_into('<H', b, 0, size)
+        return b, buf
+    def msg(cmd, mid, b, buf=b'', **kw):
+        return hdr(cmd, mid, **kw) + bytes(b) + buf
+    def negotiate():
+        b, _ = body(36, 36)
+        struct.pack_into('<H', b, 2, 2)
+        return msg(0, 0, b, struct.pack('<HH', 0x0202, 0x0210), tree=0)
+    def setup(kind, mid, session):
+        tok = b'NTLMSSP\0' + struct.pack('<I', kind) + bytes(60)
+        if kind == 3:
+            tok = tok[:40] + struct.pack('<I', 72) + tok[44:]
+        blob = (b'\x60\x48' if kind == 1 else b'\xa1\x50') + tok
+        b, _ = body(25, 24)
+        struct.pack_into('<HH', b, 12, 88, len(blob))
+        return msg(1, mid, b, blob, tree=0, session=session)
+    def tree_connect(share, mid, session):
+        p = u16s('\\\\fm-1.local\\' + share)
+        b, _ = body(9, 8)
+        struct.pack_into('<HH', b, 4, 72, len(p))
+        return msg(3, mid, b, p, tree=0, session=session)
+    def create(name, disp, opts, mid, tree, session, **kw):
+        n = u16s(name)
+        b, _ = body(57, 56)
+        struct.pack_into('<IIIIIHH', b, 24, 0x12019f, 0, 7, disp, opts, 120, len(n))
+        return msg(5, mid, b, n or b'\0', tree=tree, session=session, **kw)
+    def fid_body(size, fixed, at, fid=b'\xff' * 16):
+        b, _ = body(size, fixed)
+        b[at:at + 16] = fid
+        return b
+    def write(data, mid, tree, session, fid=b'\xff' * 16, **kw):
+        b = fid_body(49, 48, 16, fid)
+        struct.pack_into('<HIQ', b, 2, 112, len(data), 0)
+        return msg(9, mid, b, data, tree=tree, session=session, **kw)
+    def read(n, mid, tree, session, fid=b'\xff' * 16, **kw):
+        b = fid_body(49, 48, 16, fid)
+        struct.pack_into('<IQ', b, 4, n, 0)
+        return msg(8, mid, b, b'\0', tree=tree, session=session, **kw)
+    def close(mid, tree, session, fid=b'\xff' * 16, **kw):
+        b = fid_body(24, 24, 8, fid)
+        b[2] = 1
+        return msg(6, mid, b, tree=tree, session=session, **kw)
+    def qdir(pattern, mid, tree, session, fid=b'\xff' * 16, **kw):
+        p = u16s(pattern)
+        b = fid_body(33, 32, 8, fid)
+        b[2], b[3] = 37, 1
+        struct.pack_into('<HHI', b, 24, 96, len(p), 4096)
+        return msg(14, mid, b, p, tree=tree, session=session, **kw)
+    def set_rename(to, mid, tree, session, fid=b'\xff' * 16, **kw):
+        n = u16s(to)
+        data = bytes([1]) + bytes(15) + struct.pack('<I', len(n)) + n
+        b = fid_body(33, 32, 16, fid)
+        b[2], b[3] = 1, 10
+        struct.pack_into('<IH', b, 4, len(data), 96)
+        return msg(17, mid, b, data, tree=tree, session=session, **kw)
+    def ioctl(code, data, mid, tree, session, fid=b'\xff' * 16, **kw):
+        b = fid_body(57, 56, 8, fid)
+        struct.pack_into('<I', b, 4, code)
+        struct.pack_into('<II', b, 24, 120, len(data))
+        struct.pack_into('<II', b, 44, 4280, 1)
+        return msg(11, mid, b, data, tree=tree, session=session, **kw)
+    def compound(parts):
+        out = b''
+        for k, m in enumerate(parts):
+            if k + 1 < len(parts):
+                m = m + bytes(-len(m) % 8)
+                m = m[:20] + struct.pack('<I', len(m)) + m[24:]
+            out += m
+        return out
+    def framed(flags, msgs):
+        return bytes([flags]) + b''.join(struct.pack('<H', len(m)) + m for m in msgs)
+    session = 0x0000_0400_0000_0002
+    bind = bytearray(b'\x05\x00\x0b\x03\x10\x00\x00\x00' + bytes(4) + struct.pack('<IHHI', 2, 4280, 4280, 0) +
+                     bytes([1, 0, 0, 0, 0, 0, 1, 0]) + bytes.fromhex('c84f324b7016d30112785a47bf6ee188') + b'\x03\0\0\0' +
+                     bytes.fromhex('045d888aeb1cc9119fe808002b104860') + b'\x02\0\0\0')
+    struct.pack_into('<H', bind, 8, len(bind))
+    name = u16s('\\\\fm-1.local\0')
+    call = bytearray(b'\x05\x00\x00\x03\x10\x00\x00\x00' + bytes(4) + struct.pack('<IIHH', 3, 0, 0, 15) +
+                     struct.pack('<IIII', 0x20000, len(name) // 2, 0, len(name) // 2) + name)
+    call += bytes(-len(call) % 4) + struct.pack('<7I', 1, 1, 0x20004, 0, 0, 0xffffffff, 0)
+    struct.pack_into('<H', call, 8, len(call))
+    signin = [negotiate(), setup(1, 1, 0), setup(3, 2, session), tree_connect('CARD', 3, session)]
+    (folder/'files').write_bytes(framed(0, signin + [
+        create('samples\\new.wav', 2, 0x40, 4, 1, session), write(b'RIFF' + bytes(60), 5, 1, session, flags=4),
+        close(6, 1, session), create('samples\\new.wav', 1, 0, 7, 1, session), read(4096, 8, 1, session, flags=4)]))
+    (folder/'shares').write_bytes(framed(7, [create('srvsvc', 1, 0, 4, 2, session), write(bytes(bind), 5, 2, session, flags=4),
+        read(1024, 6, 2, session, flags=4), ioctl(0x0011C017, bytes(call), 7, 2, session, flags=4)]))
+    (folder/'folders').write_bytes(framed(5, [create('samples', 1, 1, 4, 1, session), qdir('*', 5, 1, session, flags=4),
+        qdir('*.WAV', 6, 1, session, flags=4), close(7, 1, session, flags=4),
+        create('notes.txt', 1, 0, 8, 1, session), set_rename('samples\\notes2.txt', 9, 1, session, flags=4),
+        compound([create('samples\\kick.wav', 1, 0, 10, 1, session), read(200, 11, 1, session, flags=4),
+                  close(12, 1, session, flags=4)])]))
+    smb1 = b'\xffSMB\x72' + bytes(27) + b'\x02NT LM 0.12\0\x02SMB 2.002\0\x02SMB 2.???\0'
+    (folder/'smb1').write_bytes(framed(0, [smb1, negotiate()]))
+
+def share_tcp_seeds(folder):
+    """A peer connecting (SYN with MSS, SACK and timestamps), its ACK, data, the app reading and writing, time
+    passing, a FIN; and the same with a second peer and a closed port."""
+    def seg(sport, dport, seq, ack, flags, opts=b'', data=b''):
+        opts += b'\x01' * (-len(opts) % 4)
+        return struct.pack('>HHIIBBHHH', sport, dport, seq, ack, (20+len(opts)) // 4 << 4, flags, 65535, 0, 0) + opts + data
+    def step(op, s):
+        return bytes([op, len(s) & 0xff]) + s
+    syn = seg(50000, 445, 1000, 0, 0x02, bytes([2, 4, 5, 0xb4, 4, 2, 8, 10]) + bytes(8))
+    ack = seg(50000, 445, 1001, 0x12345679, 0x10)
+    data = seg(50000, 445, 1001, 0x12345679, 0x18, data=b'hello there')
+    fin = seg(50000, 445, 1012, 0x12345679, 0x11)
+    (folder/'session').write_bytes(step(0, syn) + step(0, ack) + step(0, data) + bytes([4, 5 | 0x30 << 1, 3, 10]) +
+                                   step(0, fin) + bytes([3, 100, 6 | 8, 3 | 8, 200]))
+    other = seg(50001, 445, 7, 0, 0x02)
+    (folder/'two').write_bytes(step(0, syn) + step(0x80, other) + bytes([3, 250]) + step(0, ack) + bytes([3 | 8, 1]))
+    (folder/'closed').write_bytes(step(0x40, seg(50002, 80, 1, 0, 0x02)))
+
+def share_mdns_seeds(folder):
+    """macOS's questions: fm-1.local's address, the SMB service, the share's SRV and TXT, the service types."""
+    def name(n):
+        return b''.join(bytes([len(l)]) + l.encode() for l in n.split('.')) + b'\0'
+    for i, (n, kind) in enumerate([('fm-1.local', 1), ('_smb._tcp.local', 12), ('FM-1._smb._tcp.local', 33),
+                                   ('_services._dns-sd._udp.local', 12), ('fm-1._smb._tcp.local', 255)]):
+        q = struct.pack('>HHHHHH', 0, 0, 1, 0, 0, 0) + name(n) + struct.pack('>HH', kind, 0x8001)
+        (folder/f'q{i}').write_bytes(bytes([250, 1]) + q)
+
 # name: its seeds, and the longest input (16 KiB if not given)
 FUZZERS = {
     'jpeg': (jpeg_seeds,),
@@ -162,6 +294,9 @@ FUZZERS = {
     'qoi': (qoi_seeds,),
     'meta': (meta_seeds,),
     'fat': (fat_seeds, 96*1024),
+    'share_smb': (share_smb_seeds, 64*1024),
+    'share_tcp': (share_tcp_seeds,),
+    'share_mdns': (share_mdns_seeds, 1502),
 }
 
 
