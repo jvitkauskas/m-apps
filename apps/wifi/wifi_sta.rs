@@ -12,7 +12,7 @@ use crate::wifi_crypto::{aes_unwrap, hmac_sha1, prf};
 #[cfg(target_arch = "pi32v2")]
 use crate::bsp::fm1_wifi as mac;
 #[cfg(not(target_arch = "pi32v2"))]
-mod mac {
+pub mod mac {
     pub const ADDR_OWN: u32 = 0x1008;
     pub const ADDR_BSSID: u32 = 0x1010;
     pub const RX_FILTER: u32 = 0x1400;
@@ -34,8 +34,12 @@ mod mac {
     }
     pub const SKEY_MODE: u32 = 0x7000;
     pub const CIPHER_CCMP: u32 = 4;
+    /// Keys written, for tests/wifi_join_host.rs.
+    pub static KEYS_WRITTEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
     pub fn mac_wr(_r: u32, _v: u32) {}
-    pub fn key_wr(_r: u32, _key: &[u8; 16]) {}
+    pub fn key_wr(_r: u32, _key: &[u8; 16]) {
+        KEYS_WRITTEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     pub fn addr_wr(_r: u32, _mac: &[u8; 6], _hi_or: u32) {}
     pub fn set_channel(_ch: u32) {}
 }
@@ -345,12 +349,24 @@ impl Sta {
 
             // Message 3 from AP: Key ACK=1, MIC=1.
             if key_info & 1 << 7 != 0 && key_info & 1 << 8 != 0 {
-                if self.state != State::WaitM3 || replay <= self.replay_cnt {
+                // Joined already: the AP sends it again when our Message 4 didn't reach it. Unanswered, it gives up on us.
+                let again = self.state == State::Connected;
+                if (self.state != State::WaitM3 && !again) || replay <= self.replay_cnt {
                     return -1;
                 }
                 if !verify_eapol_mic(kck(&self.ptk), pkt) || pkt[17..49] != self.anonce {
-                    self.state = State::Failed;
+                    if !again {
+                        self.state = State::Failed;
+                    }
                     return -1;
+                }
+                if again {
+                    // Only Message 4 again. The keys stay as they are: installed again, their packet numbers would start
+                    // over, which lets what's sent be decrypted (the KRACK attack).
+                    self.replay_cnt = replay;
+                    self.build_eapol_99(&pkt[9..], 0x030A, tx);
+                    *tx_len = 99;
+                    return 1;
                 }
                 // If Key Data is encrypted, unwrap GTK.
                 if key_info & 1 << 12 != 0 && key_data_len >= 24 && !self.parse_gtk_kde(key_data) {

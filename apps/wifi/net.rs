@@ -10,7 +10,9 @@ use crate::bsp::fm1_cc::{rd, wr};
 use crate::bsp::fm1_time::{self, TICKS_PER_US, ticks};
 use crate::bsp::fm1_wifi::{self as wifi, Buf};
 use crate::frames;
-use crate::network::{Ap, Joined, OPEN, OTHER, STEP_ADDRESS, STEP_FINDING, STEP_JOINING, STEP_KEY, STEP_RADIO, STEPS};
+use crate::network::{
+    Ap, Joined, OPEN, OTHER, STEP_ADDRESS, STEP_FINDING, STEP_JOINING, STEP_KEY, STEP_RADIO, STEPS, WRONG_PASSWORD,
+};
 use crate::sha1hw;
 use crate::wifi_crypto::PmkJob;
 use crate::wifi_ip::WifiIp;
@@ -214,9 +216,15 @@ fn on_find(s: &mut State, want: &[u8], m: &[u8], rssi: i8) {
 
 fn on_join(s: &mut State, tx: &mut Tx, f: &[u8]) {
     let mut tx_len = 0;
-    if s.sta.state != Station::Connected && s.sta.rx_frame(f, frame_out(tx), &mut tx_len) == 1 && tx_len != 0 {
+    // Joined too: the AP may ask for the handshake's last message again.
+    if s.sta.rx_frame(f, frame_out(tx), &mut tx_len) == 1 && tx_len != 0 {
         send(&mut s.count, tx, tx_len);
     }
+}
+
+/// Whether a frame is the access point telling us to go (deauthentication, disassociation).
+fn sent_away(s: &State, f: &[u8]) -> bool {
+    f.len() >= 24 && (f[0] == 0xC0 || f[0] == 0xA0) && f[4..10] == s.mac && f[10..16] == s.found.bssid
 }
 
 fn on_data(s: &mut State, tx: &mut Tx, f: &[u8]) {
@@ -445,7 +453,7 @@ impl Radio {
                 return None;
             }
             // The AP checks our M2 with the key from the password: with the wrong one, it never sends M3.
-            why = if self.s.sta.state == Station::WaitM3 { "Wrong password" } else { "It didn't start the handshake" };
+            why = if self.s.sta.state == Station::WaitM3 { WRONG_PASSWORD } else { "It didn't start the handshake" };
         }
         // Associated, perhaps, but not joined: say so, rather than leave the router waiting.
         self.send(|s, b| s.sta.build_deauth(b));
@@ -526,18 +534,29 @@ impl Radio {
         self.send(|s, b| s.ip.dhcp_start(b));
         self.s.ip.dhcp_t0 = self.s.now_us();
         let t0 = self.s.now_ms();
+        let (mut offered, mut away) = (false, false);
         while self.s.ip.ip == 0 {
-            self.receive(8, &mut on_data_rx);
+            self.receive(8, &mut |s, tx, f, _| {
+                away |= sent_away(s, f);
+                on_data(s, tx, f);
+            });
+            offered |= self.s.ip.dhcp_offered_ip != 0;
             self.send(|s, b| {
                 let now = s.now_us();
                 s.ip.poll(now, b)
             });
-            if self.s.now_ms().wrapping_sub(t0) > DHCP_MS {
+            if away || self.s.now_ms().wrapping_sub(t0) > DHCP_MS {
                 let (c, ip) = (self.s.count, &self.s.ip);
-                log!("no address: ", c.frames, " frames, ", c.data, " data, ", c.ours, " ours, ", c.ip, " to IP; ", c.sent,
+                log!("no address", if away { " (sent away)" } else { "" }, ": ", c.frames, " frames, ", c.data, " data, ", c.ours, " ours, ", c.ip, " to IP; ", c.sent,
                     " sent, ", c.send_errors, " send errors; DHCP state ", ip.dhcp_state as u32, ", ", ip.dhcp_retries,
                     " tries");
-                return Some("Joined, but no address");
+                return Some(if away {
+                    "Sent away by the router"
+                } else if offered {
+                    "Address offered, then lost"
+                } else {
+                    "No answer about an address"
+                });
             }
             app::feed();
         }
@@ -581,11 +600,7 @@ impl Radio {
     }
 }
 
-/// on_data and on_join, as receive() hands frames on.
-fn on_data_rx(s: &mut State, tx: &mut Tx, f: &[u8], _rssi: i8) {
-    on_data(s, tx, f);
-}
-
+/// on_join, as receive() hands frames on.
 fn on_join_rx(s: &mut State, tx: &mut Tx, f: &[u8], _rssi: i8) {
     on_join(s, tx, f);
 }

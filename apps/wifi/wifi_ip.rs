@@ -349,8 +349,10 @@ impl WifiIp {
         dhcp[2] = 0x06;
         dhcp[3] = 0x00;
         write_u32_be(&mut dhcp[4..], xid);
-        // Broadcast flag
-        write_u16_be(&mut dhcp[10..], 0x8000);
+        // The broadcast flag, every other try. A broadcast answer is sent once, so a weak signal loses it, where one to
+        // our MAC is sent again until we acknowledge it. So that's asked for first, and broadcast for a server that
+        // can't.
+        write_u16_be(&mut dhcp[10..], if self.dhcp_retries & 1 != 0 { 0x8000 } else { 0 });
         dhcp[28..34].copy_from_slice(&mac);
         // Magic Cookie (0x63, 0x82, 0x53, 0x63)
         dhcp[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
