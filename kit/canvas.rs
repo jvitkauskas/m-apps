@@ -3,6 +3,9 @@
 //! into a full 240 x 240 picture in RAM (115 KB). Draw, mark what changed, and [`Canvas::send`] sends it, at most a
 //! budget at a time. It only draws into memory, so it also builds on a computer, with the screen the tests'.
 //!
+//! An app without 115 KB to spare can have a `Canvas<H>` of H rows instead: it keeps no picture, so each marked part is
+//! drawn again, a strip at a time, by the app's drawing code ([`Canvas::render`]).
+//!
 //! The shapes, the background and the text are drawn as apps/picker's scene draws them.
 use crate::font::{FONT_B, FONT_XS, Font};
 use crate::{Global, display};
@@ -61,21 +64,27 @@ struct Dirty {
 const MOST_DIRTY: usize = 24;
 const OUT: usize = N * 2 * 16;
 
-pub struct Canvas {
-    pub fb: [[u16; N]; N],
+pub struct Canvas<const H: usize = N> {
+    pub fb: [[u16; N]; H],
     dirty: [Dirty; MOST_DIRTY],
     dirty_count: usize,
     budget: u32,
-    out: [u8; OUT],
+    /// What's being drawn of the screen, left, top, right and bottom, while H rows aren't all of it.
+    window: [i32; 4],
 }
 
-static CANVAS: Global<Canvas> = Global::new(Canvas {
-    fb: [[0; N]; N],
-    dirty: [Dirty { x: 0, y: 0, w: 0, h: 0 }; MOST_DIRTY],
-    dirty_count: 0,
-    budget: 0,
-    out: [0; OUT],
-});
+static CANVAS: Global<Canvas> = Global::new(Canvas::new());
+/// The full canvas's pixels as the screen takes them, for Canvas::send alone.
+static OUT_BYTES: Global<[u8; OUT]> = Global::new([0; OUT]);
+
+/// A part of the screen, drawn: its pixels as the screen takes them.
+pub struct Piece<'a> {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub pixels: &'a [u8],
+}
 
 /// The canvas, which an app takes once.
 ///
@@ -154,7 +163,35 @@ pub fn text_w(font: Face, s: &[u8], scale: i32) -> i32 {
     w * scale / 8
 }
 
-impl Canvas {
+impl<const H: usize> Canvas<H> {
+    /// All zeros, so a static of it takes no room in the app's file.
+    pub const fn new() -> Canvas<H> {
+        Canvas {
+            fb: [[0; N]; H],
+            dirty: [Dirty { x: 0, y: 0, w: 0, h: 0 }; MOST_DIRTY],
+            dirty_count: 0,
+            budget: 0,
+            window: [0; 4],
+        }
+    }
+
+    /// What may be drawn on: left, top, right and bottom.
+    #[inline(always)]
+    fn bounds(&self) -> (i32, i32, i32, i32) {
+        if H == N {
+            return (0, 0, N as i32, N as i32);
+        }
+        let [x0, y0, x1, y1] = self.window;
+        (x0, y0, x1, y1)
+    }
+
+    /// The row of `fb` that holds the screen's row y, which is inside the bounds.
+    #[inline(always)]
+    fn row(&mut self, y: i32) -> &mut [u16; N] {
+        let top = if H == N { 0 } else { self.window[1] };
+        &mut self.fb[(y - top) as usize]
+    }
+
     pub fn budget(&mut self, bytes: u32) {
         self.budget = bytes;
     }
@@ -191,75 +228,36 @@ impl Canvas {
         self.dirty_count += 1;
     }
 
-    /// Sends what's marked, oldest first, up to the budget; the rest goes on the next call.
-    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
-    pub fn send(&mut self, hooks: &mut impl Hooks) {
-        if self.dirty_count == 0 {
-            return;
-        }
-        let (mut spent, mut done) = (0u32, 0);
-        hooks.before();
-        while done < self.dirty_count && (self.budget == 0 || spent < self.budget) {
-            let Dirty { x, y, w, h } = self.dirty[done];
-            let (x, y, w, h) = (usize::from(x), usize::from(y), usize::from(w), usize::from(h));
-            let rows = h.min(OUT / (2 * w));
-            let mut p = 0;
-            for r in 0..rows {
-                for &v in &self.fb[y + r][x..x + w] {
-                    self.out[p..p + 2].copy_from_slice(&v.to_be_bytes());
-                    p += 2;
-                }
-            }
-            display::pixels(x as u32, y as u32, w as u32, rows as u32, &self.out[..p]);
-            hooks.between();
-            spent += (2 * w * rows) as u32;
-            if rows == h {
-                done += 1;
-            } else {
-                self.dirty[done].y = (y + rows) as u8;
-                self.dirty[done].h = (h - rows) as u16;
-            }
-        }
-        self.dirty.copy_within(done..self.dirty_count, 0);
-        self.dirty_count -= done;
-        hooks.after();
-    }
-
-    /// Sends all that's marked, whatever the budget.
-    pub fn send_all(&mut self, hooks: &mut impl Hooks) {
-        let kept = self.budget;
-        self.budget = 0;
-        self.send(hooks);
-        self.budget = kept;
-    }
-
     /// c at alpha a (out of 16) over what's there.
     #[inline]
     pub fn blend(&mut self, x: i32, y: i32, c: u16, a: u32) {
-        if x as u32 >= N as u32 || y as u32 >= N as u32 || a == 0 {
+        let (x0, y0, x1, y1) = self.bounds();
+        if x < x0 || x >= x1 || y < y0 || y >= y1 || a == 0 {
             return;
         }
-        let p = &mut self.fb[y as usize][x as usize];
+        let p = &mut self.row(y)[x as usize];
         *p = if a >= 16 { c } else { mix(*p, c, a, 16) };
     }
 
     /// The background over a rectangle.
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn clear(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        for py in y.max(0)..(y + h).min(N as i32) {
-            for px in x.max(0)..(x + w).min(N as i32) {
-                self.fb[py as usize][px as usize] = back(px, py);
+        let (x0, y0, x1, y1) = self.bounds();
+        for py in y.max(y0)..(y + h).min(y1) {
+            let row = self.row(py);
+            for px in x.max(x0)..(x + w).min(x1) {
+                row[px as usize] = back(px, py);
             }
         }
     }
 
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, c: u16) {
-        for py in y.max(0)..(y + h).min(N as i32) {
-            let row = &mut self.fb[py as usize];
-            let (from, to) = (x.max(0), (x + w).min(N as i32));
+        let (x0, y0, x1, y1) = self.bounds();
+        for py in y.max(y0)..(y + h).min(y1) {
+            let (from, to) = (x.max(x0), (x + w).min(x1));
             if from < to {
-                row[from as usize..to as usize].fill(c);
+                self.row(py)[from as usize..to as usize].fill(c);
             }
         }
     }
@@ -269,13 +267,12 @@ impl Canvas {
     #[allow(clippy::too_many_arguments)]
     pub fn shape(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16, a: u32, soft: i32) {
         let m = soft / 2 + 1;
-        for py in y - m..y + h + m {
-            for px in x - m..x + w + m {
+        let (x0, y0, x1, y1) = self.bounds();
+        for py in (y - m).max(y0)..(y + h + m).min(y1) {
+            for px in (x - m).max(x0)..(x + w + m).min(x1) {
                 // Well inside, with no edge to soften: just the colour.
                 if a == 16 && px >= x + r + soft && px < x + w - r - soft && py >= y + soft && py < y + h - soft {
-                    if (px as u32) < N as u32 && (py as u32) < N as u32 {
-                        self.fb[py as usize][px as usize] = c;
-                    }
+                    self.row(py)[px as usize] = c;
                     continue;
                 }
                 self.blend(px, py, c, a * cover(distance(px, py, x, y, w, h, r), soft) / 16);
@@ -306,6 +303,7 @@ impl Canvas {
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn text(&mut self, x: i32, y: i32, font: Face, s: &[u8], c: u16, scale: i32) -> i32 {
         let f = face(font);
+        let (x0, y0, x1, y1) = self.bounds();
         let mut pen = x * 8;
         for &ch in s {
             let gi = f.glyph(ch);
@@ -315,6 +313,10 @@ impl Canvas {
             let by = y + i32::from(gd[1]) * scale / 8;
             let (ow, oh) = ((w * scale + 7) / 8 + 1, (h * scale + 7) / 8 + 1);
             let rows = &gd[3..];
+            if bx >= x1 || bx + ow <= x0 || by >= y1 || by + oh <= y0 {
+                pen += i32::from(f.adv[gi]) * scale;
+                continue;
+            }
             for oy in 0..oh {
                 for ox in 0..ow {
                     let a = if scale == 8 {
@@ -346,10 +348,17 @@ impl Canvas {
 
     /// The bar at the bottom, as the launcher's: the wordmark, then two lines on the right.
     pub fn bar(&mut self, top: &[u8], top_colour: u16, bottom: &[u8]) {
+        self.draw_bar(top, top_colour, bottom);
+        self.mark(0, BAR_Y, N as i32, N as i32 - BAR_Y);
+    }
+
+    /// The bar, not marked: what a strip's drawing code calls.
+    pub fn draw_bar(&mut self, top: &[u8], top_colour: u16, bottom: &[u8]) {
         let n = N as i32;
         self.clear(0, BAR_Y, n, n - BAR_Y);
-        for y in BAR_Y..n {
-            for x in 0..n {
+        let (x0, y0, x1, y1) = self.bounds();
+        for y in BAR_Y.max(y0)..y1 {
+            for x in x0..x1 {
                 self.blend(x, y, WHITE, 9);
             }
         }
@@ -362,7 +371,102 @@ impl Canvas {
                 self.text(n - 12 - text_w(Face::Small, t, 8), y, Face::Small, t, colour, 8);
             }
         }
-        self.mark(0, BAR_Y, n, n - BAR_Y);
+    }
+
+    /// Draws the next of what's marked, as many rows as fit, with `draw`, and takes it off what's marked. `draw` draws
+    /// the whole screen, the background first, and marks nothing: only what's in the piece is kept.
+    pub fn piece(&mut self, draw: &mut impl FnMut(&mut Canvas<H>)) -> Option<Piece<'_>> {
+        if self.dirty_count == 0 {
+            return None;
+        }
+        let Dirty { x, y, w, h } = self.dirty[0];
+        let rows = usize::from(h).min(H);
+        if rows == usize::from(h) {
+            self.dirty.copy_within(1..self.dirty_count, 0);
+            self.dirty_count -= 1;
+        } else {
+            self.dirty[0].y = y + rows as u8;
+            self.dirty[0].h = h - rows as u16;
+        }
+        let (x, y, w) = (usize::from(x), usize::from(y), usize::from(w));
+        self.window = [x as i32, y as i32, (x + w) as i32, (y + rows) as i32];
+        draw(self);
+        // Packed and turned in place: a pixel never goes past where it was.
+        let all = self.fb.as_flattened_mut();
+        for r in 0..rows {
+            for i in 0..w {
+                all[r * w + i] = all[r * N + x + i].to_be();
+            }
+        }
+        let n = w * rows;
+        // Safety: n initialised u16s of this canvas, read as the bytes they are.
+        let pixels = unsafe { core::slice::from_raw_parts(all[..n].as_ptr().cast::<u8>(), 2 * n) };
+        Some(Piece { x: x as u32, y: y as u32, w: w as u32, h: rows as u32, pixels })
+    }
+
+    /// Draws and sends what's marked, oldest first, up to the budget; the rest goes on the next call. The hooks go round
+    /// each piece's sending, as drawing doesn't need the screen's bus.
+    pub fn render(&mut self, draw: &mut impl FnMut(&mut Canvas<H>), hooks: &mut impl Hooks) {
+        let (budget, mut spent) = (self.budget, 0);
+        while budget == 0 || spent < budget {
+            let Some(p) = self.piece(draw) else { return };
+            hooks.before();
+            display::pixels(p.x, p.y, p.w, p.h, p.pixels);
+            hooks.after();
+            spent += 2 * p.w * p.h;
+        }
+    }
+}
+
+impl<const H: usize> Default for Canvas<H> {
+    fn default() -> Canvas<H> {
+        Canvas::new()
+    }
+}
+
+impl Canvas {
+    /// Sends what's marked, oldest first, up to the budget; the rest goes on the next call.
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
+    pub fn send(&mut self, hooks: &mut impl Hooks) {
+        if self.dirty_count == 0 {
+            return;
+        }
+        let (mut spent, mut done) = (0u32, 0);
+        // Safety: only this uses it, and there's one full canvas.
+        let out = unsafe { OUT_BYTES.get() };
+        hooks.before();
+        while done < self.dirty_count && (self.budget == 0 || spent < self.budget) {
+            let Dirty { x, y, w, h } = self.dirty[done];
+            let (x, y, w, h) = (usize::from(x), usize::from(y), usize::from(w), usize::from(h));
+            let rows = h.min(OUT / (2 * w));
+            let mut p = 0;
+            for r in 0..rows {
+                for &v in &self.fb[y + r][x..x + w] {
+                    out[p..p + 2].copy_from_slice(&v.to_be_bytes());
+                    p += 2;
+                }
+            }
+            display::pixels(x as u32, y as u32, w as u32, rows as u32, &out[..p]);
+            hooks.between();
+            spent += (2 * w * rows) as u32;
+            if rows == h {
+                done += 1;
+            } else {
+                self.dirty[done].y = (y + rows) as u8;
+                self.dirty[done].h = (h - rows) as u16;
+            }
+        }
+        self.dirty.copy_within(done..self.dirty_count, 0);
+        self.dirty_count -= done;
+        hooks.after();
+    }
+
+    /// Sends all that's marked, whatever the budget.
+    pub fn send_all(&mut self, hooks: &mut impl Hooks) {
+        let kept = self.budget;
+        self.budget = 0;
+        self.send(hooks);
+        self.budget = kept;
     }
 }
 

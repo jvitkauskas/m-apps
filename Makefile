@@ -100,6 +100,7 @@ test:
 	python3 tests/app_tar_test.py
 	python3 tests/card_zip_test.py
 	python3 tests/fat_write_test.py
+	python3 tests/canvas_test.py
 	$(foreach t,$(APP_TESTS),python3 $(t) &&) true
 # What an app adds to the build: apps/<app>/app.mk, with its tests in APP_TESTS, and anything its build makes.
 APP_TESTS :=
