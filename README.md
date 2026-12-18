@@ -17,8 +17,8 @@ Writing apps with an agent? Start with [AGENTS.md](AGENTS.md), which has the loo
 ## Build
 
 You need:
-- the [pi32v2 LLVM toolchain](https://github.com/jvitkauskas/pi32v2-llvm), release `pi32v2-23.1.6-2`;
-- the [pi32v2 Rust compiler](https://github.com/jvitkauskas/pi32v2-rust), release `pi32v2-1.100.0-1`, built on that LLVM, as the linker makes the code from its bitcode;
+- the [pi32v2 LLVM toolchain](https://github.com/jvitkauskas/pi32v2-llvm), release `pi32v2-23.1.8-1`;
+- the [pi32v2 Rust compiler](https://github.com/jvitkauskas/pi32v2-rust), release `pi32v2-1.100.1-1`, built on that LLVM, as the linker makes the code from its bitcode;
 - `cargo` and a recent `rustc` for the computer, for building Rust's `core` once and for the tests;
 - Python 3.
 
