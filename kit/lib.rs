@@ -32,6 +32,8 @@ mod pixel_font;
 pub mod pot;
 pub mod reg;
 pub mod textentry;
+pub mod tick;
+pub mod usb_audio;
 
 /// The board the app was built for: 1 FM-1, 2 SMK-37, as `display::init()` and the file's trailer count them, or 0
 /// for a universal app, one file for both, which finds out which it's on when it starts ([`app::board`]).

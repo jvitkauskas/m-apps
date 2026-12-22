@@ -32,7 +32,7 @@ A test for the computer is `tests/<x>_host.rs`, with the app's modules brought i
 
 - **Don't write flash unless that's the job, and the owner has agreed to it.** RAM apps can't hurt a unit by themselves: switching it off and on brings it back. A bad flash write can leave a unit needing a USB_KEY dongle to recover. Never write the boot area, `0x0000`–`0x3FFF`.
 - **Turn the guard off around flash writes,** with `kit::app::guard(false)`, so a watchdog reset can't cut one short. Afterwards the app must reset, not return. `slots` keeps it on, as it feeds it each sector and can recover from a stopped write.
-- **Stay polled.** Interrupts are off when the app's main starts, and version 1 of the format is polled. An app that turns them on must reset rather than return.
+- **Stay polled.** Interrupts are off when the app's main starts, and version 1 of the format is polled. An app that turns them on puts them back as they were before it returns, as `kit::tick::stop()` does, or resets.
 - **Stay in the allowed RAM if the app returns:**
   - The file, `.bss` and stacks have to end by `0x01C7F000`. The linker checks this.
   - `0x01C16800` to below `0x01C20000` is also free.

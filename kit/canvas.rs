@@ -125,7 +125,7 @@ pub fn back(x: i32, y: i32) -> u16 {
     (r >> 3 << 11 | g >> 2 << 5 | b >> 3) as u16
 }
 
-fn mix(under: u16, over: u16, a: u32, of: u32) -> u16 {
+pub fn mix(under: u16, over: u16, a: u32, of: u32) -> u16 {
     let (under, over) = (u32::from(under), u32::from(over));
     let part = |shift: u32, mask: u32| {
         let (u, o) = (under >> shift & mask, over >> shift & mask);
@@ -319,9 +319,13 @@ impl<const H: usize> Canvas<H> {
     }
 
     /// Text with the pen at x and the face's top at y, scale/8 its size. Returns the pen after it.
-    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn text(&mut self, x: i32, y: i32, font: Face, s: &[u8], c: u16, scale: i32) -> i32 {
-        let f = face(font);
+        self.text_in(face(font), x, y, s, c, scale)
+    }
+
+    /// The same, in a face of the app's own.
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
+    pub fn text_in(&mut self, f: &Font, x: i32, y: i32, s: &[u8], c: u16, scale: i32) -> i32 {
         let (x0, y0, x1, y1) = self.bounds();
         let mut pen = x * 8;
         for &ch in s {

@@ -3,7 +3,8 @@
 //! writing anywhere in a file, growing and cutting one, moving and renaming, and listing a folder a name at a time.
 //! [`Volume`] has the simpler ways of an app that saves its own files.
 //!
-//! Paths are UTF-8 with `/` between names; `""` is the root. Names match whatever their case.
+//! Paths are UTF-8 with `/` between names; `""` is the root. Names match whatever their case. One that starts with
+//! `./` is in the folder given to [`Files::set_home`], such as the app's own (`kit::app::folder()`).
 //!
 //! One file stays open between calls, and the place in one listing, so a run of reads, writes or names doesn't look its
 //! path up each time. What was written is on the card at once, but a file's new size only at [`Files::flush`], or when
@@ -177,6 +178,8 @@ pub struct Files {
     list_on: bool,
     list: Place,
     list_index: u32,
+    /// The folder of paths that start with `./`: its first cluster, or 0.
+    home: u32,
 }
 
 /// For comparing names: upper case for the scripts where a letter's two cases have a simple pattern (Latin, Greek,
@@ -359,7 +362,21 @@ impl Files {
             list_on: false,
             list: Place::NONE,
             list_index: 0,
+            home: 0,
         }
+    }
+
+    /// The folder of paths that start with `./`, by its first cluster. 0: none, and they aren't found.
+    pub fn set_home(&mut self, cluster: u32) {
+        self.open.on = false;
+        self.list_on = false;
+        self.home = cluster;
+    }
+
+    /// A folder's first cluster, as the launcher gives it to an app: for the tests.
+    #[cfg(not(target_arch = "pi32v2"))]
+    pub fn cluster(&mut self, path: &str) -> Done<u32> {
+        Ok(entry_start(&self.item(path)?.entry))
     }
 
     /// Mounts the volume on a card of this many sectors, from card::start_card().
@@ -515,8 +532,11 @@ impl Files {
 
     /// The folder a path's last name is in, and that name. Denied if the way there goes through `not_through`.
     fn parent<'p>(&mut self, path: &'p str, not_through: u32) -> Done<(u32, &'p str)> {
-        let mut folder = self.volume.root();
-        let mut rest = path.trim_matches('/');
+        let (mut folder, mut rest) = match path.strip_prefix("./") {
+            Some(_) if !self.volume.cluster_ok(self.home) => return Err(Fail::NoPath),
+            Some(rest) => (self.home, rest.trim_matches('/')),
+            None => (self.volume.root(), path.trim_matches('/')),
+        };
         while let Some((name, after)) = rest.split_once('/') {
             if !name.is_empty() {
                 let found = self.find(folder, clean(name)?)?.filter(Item::is_folder).ok_or(Fail::NoPath)?;

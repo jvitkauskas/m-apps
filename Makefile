@@ -19,9 +19,9 @@ MB := m-bootloader
 # The apps are Rust: the kit (kit/lib.rs) is a library, the drivers are m-bootloader's crate (m-bootloader/rust), and
 # each app is a crate of its own (apps/<app>/main.rs). rustc writes bitcode, and the linker optimises each app as one
 # program with the kit, the drivers and `core`, as it did the C.
-APPS := hello crashtest hangtest panictest filetest usbdisk slots tone mp3 jpeg wifi share
+APPS := hello crashtest hangtest panictest filetest usbdisk slots tone mp3 jpeg wifi share sampler
 # Built once more as universal apps, in build/any.
-UNIVERSAL_APPS := hello usbdisk slots mp3 wifi share
+UNIVERSAL_APPS := hello usbdisk slots mp3 wifi share sampler
 # Rust's optimisation level: z, the smallest, with -inline-minsize-hint-threshold (pi32v2-llvm 23.1.6-2), as
 # m-bootloader has it. An app can have its own: <name>_OPT := 2.
 RUST_OPT ?= z
@@ -38,6 +38,8 @@ KIT_SRC := $(wildcard kit/*.rs)
 MB_SRC := $(wildcard $(MB)/rust/src/*.rs $(MB)/rust/src/*/*.rs)
 # A stack for each app. An app can have its own: <name>_STACK := 0x8000
 APP_STACK_DEFAULT := 0x4000
+# Interrupts run on the exception stack: an app with a tick (kit/tick.rs) needs more, <name>_EXCEPTION_STACK := 0x1000
+APP_EXCEPTION_STACK_DEFAULT := 0x400
 # The card's MENU.BIN loads the launcher, in the 32 KiB stage 2 has (m-bootloader's docs/SPEC.md §11.5). The launcher
 # runs from 0x01C0A800, with the 48 KiB below 0x01C16800, which an app that returns leaves alone (§11.8).
 menu_ORIGIN := 0x1c28000
@@ -167,7 +169,7 @@ build/$(2)/$(1)/$(1).o: $$(wildcard apps/$(1)/*.rs apps/$(1)/*/*.rs apps/$(1)/ap
 		--extern kit=build/$(2)/rust/libkit.rlib -L build/$(2)/rust apps/$(1)/main.rs -o $$@
 build/$(2)/$(1)/app.ld: kit/app.ld.S $$(wildcard apps/$(1)/app.mk) Makefile
 	@mkdir -p $$(@D)
-	$(CLANG) -E -P -x c -DAPP_STACK=$$(or $$($(1)_STACK),$(APP_STACK_DEFAULT)) -DAPP_ORIGIN=$$(or $$($(1)_ORIGIN),0x1c30000) -DAPP_LENGTH=$$(or $$($(1)_LENGTH),0x4f000) -DAPP_LOW=$$(or $$($(1)_LOW),0x1c16800) $$< -o $$@
+	$(CLANG) -E -P -x c -DAPP_STACK=$$(or $$($(1)_STACK),$(APP_STACK_DEFAULT)) -DAPP_EXCEPTION_STACK=$$(or $$($(1)_EXCEPTION_STACK),$(APP_EXCEPTION_STACK_DEFAULT)) -DAPP_ORIGIN=$$(or $$($(1)_ORIGIN),0x1c30000) -DAPP_LENGTH=$$(or $$($(1)_LENGTH),0x4f000) -DAPP_LOW=$$(or $$($(1)_LOW),0x1c16800) $$< -o $$@
 build/$(2)/$(1).elf: build/$(2)/start.o build/$(2)/$(1)/$(1).o build/$(2)/rust/kit.o build/$(2)/rust/mboot.o $(RUNTIME) build/$(2)/$(1)/app.ld
 	$(LINK) --plugin-opt=O3 --relax --gc-sections -T build/$(2)/$(1)/app.ld -Map build/$(2)/$(1).map -o $$@ $$(filter %.o,$$^)
 build/$(2)/$(1).app: build/$(2)/$(1).elf $(MB)/tools/stage2.py
@@ -211,7 +213,7 @@ share_LICENSES := LICENSES/Apache-2.0.txt LICENSES/OFL-1.1-Barlow.txt
 notice = sed 's|@SOURCE@|$(SOURCE)|' apps/$(1)/NOTICE.TXT > $(2); for l in $($(1)_LICENSES); do printf '\n' >> $(2); cat $$l >> $(2); done
 
 # make card BOARD=smk37: build/smk37/card/MBOOT, the launcher and these apps in their folders, to copy to a card.
-CARD_APPS := hello usbdisk slots tone mp3 unbrick wifi share
+CARD_APPS := hello usbdisk slots tone mp3 unbrick wifi share sampler
 card: build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN $(foreach a,$(CARD_APPS),build/$(BOARD)/$(a).app)
 	rm -rf build/$(BOARD)/card
 	mkdir -p build/$(BOARD)/card/MBOOT/APPS

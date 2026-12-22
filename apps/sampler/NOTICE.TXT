@@ -1,0 +1,22 @@
+Sampler, from m-apps: https://github.com/jvitkauskas/m-apps
+This file was built from @SOURCE@
+
+Most of it is MIT, Copyright (c) 2026 Julius Vitkauskas and Charles Vestal (LICENSE in the
+source).
+
+The sound output (kit/audio.rs), USB audio (kit/usb_audio.rs), the timer's tick (kit/tick.rs), the
+keys (kit/keys.rs) and the panel (apps/sampler/panel.rs) are MPL-2.0, adapted from felucca-bsp
+(https://github.com/hugelton/felucca-bsp):
+  Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+  Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+  Copyright (C) 2026 Charles Vestal
+Their source is in m-apps at the address above. The MPL-2.0 is at https://mozilla.org/MPL/2.0/
+and in the source as LICENSES/MPL-2.0.txt.
+
+Typing on the piano keys (kit/textentry.rs) is MPL-2.0, Copyright (C) 2026 Charles Vestal, adapted
+from fm1-radio.
+
+The VOL knob (kit/pot.rs) is MPL-2.0, taken from SloppyLoops
+(https://github.com/sloppyloops/fm1-appstore), which follows felucca-bsp.
+
+The text is drawn in Barlow Semi Condensed, under the SIL Open Font License 1.1, below.

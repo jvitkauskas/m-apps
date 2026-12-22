@@ -61,3 +61,18 @@ app_launch_given:
 app_crash_entry:
     goto app_crash
 .size app_crash_entry,.-app_crash_entry
+/* The tick's interrupt (kit/tick.rs): what a call may change is kept, and csync comes before rti, as felucca-bsp's
+ * chip/fm1_isr.S found it has to. Weak, as an app without a tick has no app_tick. */
+.weak app_tick
+.section .text.app_tick_entry,"ax",@progbits
+.global app_tick_entry
+.type app_tick_entry,@function
+app_tick_entry:
+    [--sp] = {psr, rets, reti}
+    [--sp] = {r3-r0}
+    call app_tick
+    {r3-r0} = [sp++]
+    {psr, rets, reti} = [sp++]
+    csync
+    rti
+.size app_tick_entry,.-app_tick_entry

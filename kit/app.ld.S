@@ -21,7 +21,7 @@ SECTIONS {
         . = ALIGN(8); __bss_end = .;
     } > slot
     .stacks (NOLOAD) : {
-        __exception_stack_bottom = .; . += 1024; __exception_stack_top = .;
+        __exception_stack_bottom = .; . += APP_EXCEPTION_STACK; __exception_stack_top = .;
         __main_stack_bottom = .; . += APP_STACK; __main_stack_top = .;
     } > slot
     __ram_end = .;

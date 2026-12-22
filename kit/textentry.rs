@@ -93,6 +93,12 @@ pub fn type_keys(text: &mut [u8], most: usize, pressed: u32, layer: u32) -> bool
 /// F3..G5 as a little piano at y on the canvas, 240 wide and PIANO_H high, with held keys lit: 16 white keys and 11
 /// black, each with what it types now.
 pub fn piano(canvas: &mut Canvas, y: i32, layer: u32, held: u32) {
+    draw_piano(canvas, y, layer, held);
+    canvas.mark(0, y, N as i32, PIANO_H);
+}
+
+/// The piano without marking it, for what's drawn in strips ([`Canvas::render`]).
+pub fn draw_piano<const H: usize>(canvas: &mut Canvas<H>, y: i32, layer: u32, held: u32) {
     // From F.
     const BLACK: [bool; 12] = [false, true, false, true, false, true, false, false, true, false, true, false];
     let (kw, x0, wh, bh) = (14, 8, PIANO_H - 2, 27);
@@ -133,5 +139,4 @@ pub fn piano(canvas: &mut Canvas, y: i32, layer: u32, held: u32) {
         canvas.shape(x, y, 12, bh, 2, if lit { BLUE } else { INK }, 16, 1);
         canvas.text(x + (12 - text_w(Face::Small, t, 8)) / 2, y + 5, Face::Small, t, WHITE, 8);
     }
-    canvas.mark(0, y, N as i32, PIANO_H);
 }
