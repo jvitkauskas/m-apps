@@ -814,14 +814,36 @@ impl Radio {
         self.s.lost = false;
     }
 
+    /// Once joined, for an app that opens connections: TCP segments to our address let through, and the datagrams to one
+    /// UDP port of ours, which serve() hands to its mdns.
+    pub fn take_client(&mut self, port: u16) {
+        self.s.ip.tcp = true;
+        self.s.ip.bind(port);
+        self.s.lost = false;
+    }
+
+    pub fn dns(&self) -> u32 {
+        self.s.ip.dns
+    }
+
+    /// Whether the way to an address is known; if not, asks for it.
+    pub fn way(&mut self, ip: u32) -> bool {
+        let known = self.s.ip.way_known(ip);
+        if !known {
+            self.send(|s, b| s.ip.ask_way(ip, b));
+        }
+        known
+    }
+
     /// Whether the access point told us to go since take_tcp().
     pub fn lost(&self) -> bool {
         self.s.lost
     }
 
     /// Serving, once joined: up to max frames waiting, each TCP segment to us to tcp (with the way out for what it
-    /// sends), each mDNS datagram to mdns (its source address and port, its payload), the rest as joining does (ARP,
-    /// DHCP, a new group key); then DHCP's timers (a lease renewed).
+    /// sends), each mDNS datagram, or one to take_client()'s port, to mdns (its source
+    /// address and port, its payload), the rest as joining does (ARP, DHCP, a new group key); then DHCP's timers (a lease
+    /// renewed).
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn serve(&mut self, max: u32, tcp: &mut dyn FnMut(&mut Segments, u32, &[u8]),
         mdns: &mut dyn FnMut(&mut Segments, u32, u16, &[u8])) {
@@ -838,8 +860,9 @@ impl Radio {
                 tcp(&mut Segments { s, tx }, src, seg);
                 return;
             }
-            if len >= 32 && f[0] & 0x0C == 0x08 && s.ip.mdns
-                && let Some((src, sport, _, crate::wifi_ip::MDNS_PORT, payload)) = s.ip.udp_datagram(f)
+            if len >= 32 && f[0] & 0x0C == 0x08 && (s.ip.mdns || s.ip.ports != [0; crate::wifi_ip::PORTS])
+                && let Some((src, sport, _, to, payload)) = s.ip.udp_datagram(f)
+                && (s.ip.mdns && to == crate::wifi_ip::MDNS_PORT || s.ip.bound(to))
             {
                 mdns(&mut Segments { s, tx }, src, sport, payload);
                 return;

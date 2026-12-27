@@ -152,8 +152,9 @@ impl WifiIp {
             e.mac.copy_from_slice(&mac[..6]);
             return;
         }
-        // A free one, or simply the first one overwritten.
-        let at = self.arp_tbl.iter().position(|e| !e.valid).unwrap_or(0);
+        // A free one, or simply the first one overwritten that isn't the gateway's.
+        let free = self.arp_tbl.iter().position(|e| !e.valid);
+        let at = free.or_else(|| self.arp_tbl.iter().position(|e| e.ip != self.gw)).unwrap_or(0);
         let e = &mut self.arp_tbl[at];
         e.ip = ip;
         e.mac.copy_from_slice(&mac[..6]);
@@ -486,6 +487,34 @@ impl WifiIp {
         self.dhcp_retries = 0;
         self.ip = 0;
         self.build_dhcp_msg(1, 0, 0, tx)
+    }
+
+    /// Whether the way to an address is known: its own MAC on our network, or else the gateway's.
+    #[allow(dead_code)] // (apps/radio, as the one below)
+    pub fn way_known(&self, ip: u32) -> bool {
+        self.arp_lookup(self.next_hop(ip)).is_some()
+    }
+
+    fn next_hop(&self, ip: u32) -> u32 {
+        if (ip ^ self.ip) & self.netmask == 0 || self.gw == 0 { ip } else { self.gw }
+    }
+
+    /// An ARP request for the way to an address, broadcast: the frame's length written to tx.
+    #[allow(dead_code)]
+    pub fn ask_way(&mut self, ip: u32, tx: &mut [u8]) -> u32 {
+        let target = self.next_hop(ip);
+        let off = self.build_80211_data_hdr(&[0xFF; 6], 0x0806, tx);
+        let arp = &mut tx[off..off + 28];
+        arp.fill(0);
+        write_u16_be(&mut arp[0..], 0x0001);
+        write_u16_be(&mut arp[2..], 0x0800);
+        arp[4] = 6;
+        arp[5] = 4;
+        write_u16_be(&mut arp[6..], 0x0001);
+        arp[8..14].copy_from_slice(&self.mac);
+        write_u32_be(&mut arp[14..], self.ip);
+        write_u32_be(&mut arp[24..], target);
+        (off + 28) as u32
     }
 
     fn build_arp_reply(&mut self, arp_req: &[u8], tx: &mut [u8]) -> u32 {

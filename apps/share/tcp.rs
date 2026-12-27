@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 Charles Vestal
-//! A small TCP, the server side only, for the own IP layer (apps/wifi/wifi_ip.rs): one port listened on, up to CONNS
-//! connections, each with a receive ring and a send ring of its own. Written from RFC 9293; ported from fm1-base's
+//! A small TCP for the own IP layer (apps/wifi/wifi_ip.rs): one port listened on, for Card Share, or connections opened
+//! from it, for Radio; each connection with a receive ring and a send ring of its own. Written from RFC 9293; ported from fm1-base's
 //! wifi/wifi_tcp.c (the same author), which was tested against Linux's TCP with frames lost and on an FM-1.
 //! - in: segments in order, and one block beyond a gap, kept in the receive ring's free part and told by SACK when the
 //!   peer offers it; the window is the receive ring's free space; the MSS option read
 //! - out: the send ring from its unacknowledged start, as much as the peer's window and MSS allow; a timeout sends again
 //!   from the start (go-back-N, the timeout doubling: 250 ms to 4 s), so does a third duplicate ACK
 //! - timestamps (RFC 7323) when the peer offers them, so it can time a segment sent again and keep its timeout short
-//! - not: window scaling, SACK's sending side, urgent data, an active open, TIME_WAIT
+//! - not: window scaling, SACK's sending side, urgent data, TIME_WAIT
 //!
 //! No clock of its own: the caller says the time (ms) at each rx() and poll(). Segments go out through [`Wire`].
 
@@ -34,9 +34,8 @@ const SEGS_A_PASS: u32 = 8;
 /// With every slot taken, a new connection takes the one quiet longest, if it's been quiet this long (its client gets a
 /// reset, and connects again when it needs to: macOS does).
 const QUIET_MS: u32 = 2000;
-const RXM: u32 = RXB as u32 - 1;
-const TXM: u32 = TXB as u32 - 1;
-const _: () = assert!(RXB.is_power_of_two() && TXB.is_power_of_two() && RXB <= 65535 * 2);
+/// An opened connection's first wait for an answer: it may come from the other side of the world.
+const SYN_MS: u32 = 1000;
 
 fn slt(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) < 0
@@ -84,6 +83,8 @@ pub trait Wire {
 #[derive(Clone, Copy, PartialEq)]
 pub enum State {
     Free,
+    /// Opened from here, not answered yet.
+    SynSent,
     SynRcvd,
     Established,
     /// The peer closed its side: what it sent can still be read.
@@ -94,7 +95,7 @@ pub enum State {
     LastAck,
 }
 
-pub struct Conn {
+pub struct Conn<const R: usize = RXB, const T: usize = TXB> {
     pub state: State,
     ack_due: bool,
     fin_queued: bool,
@@ -119,28 +120,34 @@ pub struct Conn {
     ooo_l: u32,
     ooo_r: u32,
     rto_ms: u32,
+    /// The timeout with nothing lost: RTO_FIRST, or longer for an opened connection whose answer took longer.
+    rto_first: u32,
     rto_at: u32,
     heard: u32,
     rx_head: u32,
     rx_len: u32,
     tx_head: u32,
     tx_len: u32,
-    rx: [u8; RXB],
-    tx: [u8; TXB],
+    rx: [u8; R],
+    tx: [u8; T],
 }
 
-impl Conn {
-    const fn new() -> Conn {
+impl<const R: usize, const T: usize> Conn<R, T> {
+    const RXM: u32 = R as u32 - 1;
+    const TXM: u32 = T as u32 - 1;
+
+    const fn new() -> Self {
+        const { assert!(R.is_power_of_two() && T.is_power_of_two() && R <= 65535 * 2) };
         Conn {
             state: State::Free, ack_due: false, fin_queued: false, retries: 0, dupacks: 0, ts_ok: false,
             sack_ok: false, rto_on: false, rport: 0, mss: 0, rip: 0, num: 0, iss: 0, snd_una: 0, snd_nxt: 0,
-            snd_max: 0, snd_wnd: 0, fin_seq: 0, rcv_nxt: 0, adv: 0, ts_recent: 0, ooo_l: 0, ooo_r: 0, rto_ms: 0,
-            rto_at: 0, heard: 0, rx_head: 0, rx_len: 0, tx_head: 0, tx_len: 0, rx: [0; RXB], tx: [0; TXB],
+            snd_max: 0, snd_wnd: 0, fin_seq: 0, rcv_nxt: 0, adv: 0, ts_recent: 0, ooo_l: 0, ooo_r: 0, rto_ms: 0, rto_first: 0,
+            rto_at: 0, heard: 0, rx_head: 0, rx_len: 0, tx_head: 0, tx_len: 0, rx: [0; R], tx: [0; T],
         }
     }
 
     fn wnd(&self) -> u32 {
-        (RXB as u32 - self.rx_len).min(0xFFFF)
+        (R as u32 - self.rx_len).min(0xFFFF)
     }
 
     fn arm(&mut self, ms: u32) {
@@ -191,9 +198,11 @@ pub struct Stats {
     pub evicted: u32,
 }
 
-pub struct Tcp {
-    /// The port listened on (0: none).
+pub struct Tcp<const N: usize = CONNS, const R: usize = RXB, const T: usize = TXB> {
+    /// The port listened on, or connected from (0: none).
     pub port: u16,
+    /// Connections are opened from the port, not taken.
+    active: bool,
     /// The MSS offered (what one received frame holds) and the most sent in a segment (what one sent frame holds).
     pub mss_in: u16,
     pub mss_out: u16,
@@ -204,7 +213,7 @@ pub struct Tcp {
     ms: u32,
     pub rand: Option<fn() -> u32>,
     pub st: Stats,
-    pub c: [Conn; CONNS],
+    pub c: [Conn<R, T>; N],
 }
 
 /// One segment to send: its fields, and its data from a connection's send ring.
@@ -219,14 +228,14 @@ struct Seg {
     syn_opts: bool,
 }
 
-impl Tcp {
+impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
     /// All zeros: a static of it takes no room in the app's file.
-    pub const fn new() -> Tcp {
+    pub const fn new() -> Self {
         Tcp {
-            port: 0, mss_in: 0, mss_out: 0, ip: 0, num: 0, ms: 0, rand: None,
+            port: 0, active: false, mss_in: 0, mss_out: 0, ip: 0, num: 0, ms: 0, rand: None,
             st: Stats { seg_in: 0, seg_out: 0, bytes_in: 0, bytes_out: 0, retransmits: 0, timeouts: 0, fast: 0,
                 dropped_order: 0, held: 0, bad_sum: 0, resets_out: 0, evicted: 0 },
-            c: [const { Conn::new() }; CONNS],
+            c: [const { Conn::new() }; N],
         }
     }
 
@@ -236,6 +245,7 @@ impl Tcp {
         }
         self.st = Stats::default();
         self.port = port;
+        self.active = false;
         self.mss_in = mss_in;
         self.mss_out = mss_out;
     }
@@ -288,8 +298,8 @@ impl Tcp {
         if len != 0
             && let Some(c) = conn
         {
-            let at = (c.tx_head + off) & TXM;
-            let first = (TXB as u32 - at).min(len);
+            let at = (c.tx_head + off) & Conn::<R, T>::TXM;
+            let first = (T as u32 - at).min(len);
             let d = hl as usize;
             copy(&mut p[d..d + first as usize], &c.tx[at as usize..(at + first) as usize]);
             copy(&mut p[d + first as usize..d + len as usize], &c.tx[..(len - first) as usize]);
@@ -317,6 +327,42 @@ impl Tcp {
             c.adv = c.rcv_nxt.wrapping_add(s.wnd);
             c.ack_due = false;
         }
+    }
+
+    #[allow(dead_code)] // (apps/radio, as closed())
+    /// Opens connection i, which must be free, from lport to rip:rport, at ms: conn(i) is 0 until it's answered, and
+    /// `closed` says so if it never is. Every connection open must be from the same lport.
+    pub fn connect(&mut self, w: &mut dyn Wire, i: usize, lport: u16, rip: u32, rport: u16, ms: u32) {
+        self.port = lport;
+        self.active = true;
+        self.ms = ms;
+        self.num = self.num.wrapping_add(1).max(1);
+        let iss = self.rand.map_or(0x1234_5678, |r| r());
+        let num = self.num;
+        let c = &mut self.c[i];
+        c.clear();
+        c.state = State::SynSent;
+        (c.rip, c.rport, c.num) = (rip, rport, num);
+        (c.iss, c.snd_una, c.snd_nxt) = (iss, iss, iss.wrapping_add(1));
+        (c.snd_max, c.snd_wnd, c.rcv_nxt, c.ts_recent) = (c.snd_nxt, 0, 0, 0);
+        // Offered; kept if the answer has them too.
+        (c.ts_ok, c.sack_ok) = (true, true);
+        (c.rto_first, c.rto_ms) = (RTO_FIRST, SYN_MS);
+        c.arm(ms);
+        c.heard = ms;
+        self.send_syn(w, i);
+    }
+
+    #[allow(dead_code)]
+    /// Whether connection i is no more: refused, reset, given up on, or closed by both sides.
+    pub fn closed(&self, i: usize) -> bool {
+        self.c[i].state == State::Free
+    }
+
+    fn send_syn(&mut self, w: &mut dyn Wire, i: usize) {
+        let mut s = self.seg(i, self.c[i].iss, F_SYN);
+        s.syn_opts = true;
+        self.out(w, &s, Some(i), 0, 0);
     }
 
     fn send_synack(&mut self, w: &mut dyn Wire, i: usize) {
@@ -380,7 +426,7 @@ impl Tcp {
             return;
         }
         let Some(i) = found else {
-            if flags & (F_SYN | F_ACK | F_RST) != F_SYN {
+            if self.active || flags & (F_SYN | F_ACK | F_RST) != F_SYN {
                 self.rst_reply(w, dport, src, sport, seq, ack, flags, dlen);
                 return;
             }
@@ -388,7 +434,7 @@ impl Tcp {
             let i = match free {
                 Some(i) => i,
                 None => {
-                    let quiet = (0..CONNS).filter(|&k| self.c[k].tx_len == 0 && ms.wrapping_sub(self.c[k].heard) >= QUIET_MS)
+                    let quiet = (0..N).filter(|&k| self.c[k].tx_len == 0 && ms.wrapping_sub(self.c[k].heard) >= QUIET_MS)
                         .max_by_key(|&k| ms.wrapping_sub(self.c[k].heard));
                     let Some(k) = quiet else { return }; // (all busy: the client tries again)
                     self.reset(w, k);
@@ -417,6 +463,7 @@ impl Tcp {
             c.ts_recent = tsval;
             let m = mss.min(mss_out).saturating_sub(if opt_ts { 12 } else { 0 });
             c.mss = m.max(64) as u16;
+            c.rto_first = RTO_FIRST;
             c.rto_ms = RTO_FIRST;
             c.arm(ms);
             c.heard = ms;
@@ -430,6 +477,39 @@ impl Tcp {
             if c.ts_ok && opt_ts && !slt(tsval, c.ts_recent) && !sgt(seq, c.rcv_nxt) {
                 c.ts_recent = tsval;
             }
+        }
+        if self.c[i].state == State::SynSent {
+            if flags & F_ACK != 0 && ack != self.c[i].iss.wrapping_add(1) {
+                self.rst_reply(w, dport, src, sport, seq, ack, flags, dlen);
+                return;
+            }
+            if flags & F_ACK == 0 {
+                return; // (a reset of something else, or both sides opening at once, which no server does)
+            }
+            let mss_out = u32::from(self.mss_out);
+            let c = &mut self.c[i];
+            if flags & F_RST != 0 {
+                c.state = State::Free;
+                return;
+            }
+            if flags & F_SYN == 0 {
+                return;
+            }
+            c.rcv_nxt = seq.wrapping_add(1);
+            c.adv = c.rcv_nxt;
+            (c.snd_una, c.snd_wnd) = (ack, wnd);
+            (c.ts_ok, c.sack_ok, c.ts_recent) = (opt_ts, opt_sack, tsval);
+            c.mss = mss.min(mss_out).saturating_sub(if opt_ts { 12 } else { 0 }).max(64) as u16;
+            // A timeout shorter than the way there and back would send everything twice. Asked again, how long it took
+            // isn't known, so it's taken as long.
+            let took = if c.retries == 0 { ms.wrapping_sub(c.rto_at.wrapping_sub(c.rto_ms)) } else { SYN_MS / 2 };
+            c.rto_first = (took * 2).clamp(RTO_FIRST, RTO_MOST);
+            c.rto_ms = c.rto_first;
+            c.rto_on = false;
+            c.retries = 0;
+            c.state = State::Established;
+            c.ack_due = true;
+            return;
         }
         if self.c[i].state == State::SynRcvd {
             if flags & F_RST != 0 {
@@ -455,7 +535,7 @@ impl Tcp {
             c.snd_wnd = wnd;
             c.rto_on = false;
             c.retries = 0;
-            c.rto_ms = RTO_FIRST;
+            c.rto_ms = c.rto_first;
         }
 
         let c = &mut self.c[i];
@@ -483,7 +563,7 @@ impl Tcp {
             let acked = ack.wrapping_sub(c.snd_una);
             let d = acked.min(c.tx_len);
             let fin_acked = c.fin_queued && sgt(ack, c.fin_seq);
-            c.tx_head = (c.tx_head + d) & TXM;
+            c.tx_head = (c.tx_head + d) & Conn::<R, T>::TXM;
             c.tx_len -= d;
             c.snd_una = ack;
             if slt(c.snd_nxt, c.snd_una) {
@@ -491,7 +571,7 @@ impl Tcp {
             }
             c.retries = 0;
             c.dupacks = 0;
-            c.rto_ms = RTO_FIRST;
+            c.rto_ms = c.rto_first;
             if c.snd_una != c.snd_max {
                 c.arm(ms);
             } else {
@@ -532,7 +612,7 @@ impl Tcp {
         if off < 0 {
             // beyond a gap: kept in the ring's free part, as one block
             let gap = off.unsigned_abs();
-            let room = RXB as u32 - c.rx_len;
+            let room = R as u32 - c.rx_len;
             if gap >= room || dlen == 0 {
                 self.st.dropped_order += 1;
                 return;
@@ -543,8 +623,8 @@ impl Tcp {
                 self.st.dropped_order += 1; // a second block: not kept (the sender sends it again)
                 return;
             }
-            let at = (c.rx_head + c.rx_len + gap) & RXM;
-            let first = (RXB as u32 - at).min(take);
+            let at = (c.rx_head + c.rx_len + gap) & Conn::<R, T>::RXM;
+            let first = (R as u32 - at).min(take);
             copy(&mut c.rx[at as usize..(at + first) as usize], &data[..first as usize]);
             copy(&mut c.rx[..(take - first) as usize], &data[first as usize..take as usize]);
             if c.ooo_l == c.ooo_r {
@@ -564,10 +644,10 @@ impl Tcp {
         if off > dlen {
             return;
         }
-        let take = (dlen - off).min(RXB as u32 - c.rx_len);
+        let take = (dlen - off).min(R as u32 - c.rx_len);
         if take != 0 {
-            let at = (c.rx_head + c.rx_len) & RXM;
-            let first = (RXB as u32 - at).min(take);
+            let at = (c.rx_head + c.rx_len) & Conn::<R, T>::RXM;
+            let first = (R as u32 - at).min(take);
             let src_ = &data[off as usize..(off + take) as usize];
             copy(&mut c.rx[at as usize..(at + first) as usize], &src_[..first as usize]);
             copy(&mut c.rx[..(take - first) as usize], &src_[first as usize..]);
@@ -603,12 +683,12 @@ impl Tcp {
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn poll(&mut self, w: &mut dyn Wire, ms: u32) {
         self.ms = ms;
-        for i in 0..CONNS {
+        for i in 0..N {
             let c = &mut self.c[i];
             if c.state == State::Free {
                 continue;
             }
-            if c.state == State::SynRcvd {
+            if matches!(c.state, State::SynRcvd | State::SynSent) {
                 if c.due(ms) {
                     c.retries += 1;
                     if c.retries > SYN_RETRIES {
@@ -617,7 +697,11 @@ impl Tcp {
                     }
                     c.back_off();
                     c.arm(ms);
-                    self.send_synack(w, i);
+                    if self.c[i].state == State::SynSent {
+                        self.send_syn(w, i);
+                    } else {
+                        self.send_synack(w, i);
+                    }
                 }
                 continue;
             }
@@ -718,7 +802,7 @@ impl Tcp {
 
     /// Every connection dropped (the address gone), each peer told if it can be reached.
     pub fn reset_all(&mut self, w: &mut dyn Wire) {
-        for i in 0..CONNS {
+        for i in 0..N {
             if self.c[i].state != State::Free {
                 self.reset(w, i);
             }
@@ -751,8 +835,8 @@ impl Tcp {
             return 0;
         }
         let n = to.len().min(c.rx_len as usize - off);
-        let at = ((c.rx_head as usize) + off) & RXM as usize;
-        let first = (RXB - at).min(n);
+        let at = ((c.rx_head as usize) + off) & Conn::<R, T>::RXM as usize;
+        let first = (R - at).min(n);
         copy(&mut to[..first], &c.rx[at..at + first]);
         copy(&mut to[first..n], &c.rx[..n - first]);
         n
@@ -766,10 +850,10 @@ impl Tcp {
             return;
         }
         let n = (n as u32).min(c.rx_len);
-        c.rx_head = (c.rx_head + n) & RXM;
+        c.rx_head = (c.rx_head + n) & Conn::<R, T>::RXM;
         c.rx_len -= n;
         let was = if sgt(c.adv, c.rcv_nxt) { c.adv.wrapping_sub(c.rcv_nxt) } else { 0 };
-        if c.wnd() >= was + mss_in.min(RXB as u32 / 2) {
+        if c.wnd() >= was + mss_in.min(R as u32 / 2) {
             c.ack_due = true; // the window opened by a segment or more: say so
         }
     }
@@ -786,7 +870,7 @@ impl Tcp {
         if c.fin_queued || !matches!(c.state, State::Established | State::CloseWait) {
             return 0;
         }
-        TXB - c.tx_len as usize
+        T - c.tx_len as usize
     }
 
     /// Bytes into the send ring: how many fit.
@@ -796,8 +880,8 @@ impl Tcp {
         if n == 0 {
             return 0;
         }
-        let at = ((c.tx_head + c.tx_len) & TXM) as usize;
-        let first = (TXB - at).min(n);
+        let at = ((c.tx_head + c.tx_len) & Conn::<R, T>::TXM) as usize;
+        let first = (T - at).min(n);
         copy(&mut c.tx[at..at + first], &from[..first]);
         copy(&mut c.tx[..n - first], &from[first..n]);
         c.tx_len += n as u32;
@@ -808,7 +892,7 @@ impl Tcp {
     pub fn close(&mut self, w: &mut dyn Wire, i: usize) {
         let c = &mut self.c[i];
         match c.state {
-            State::SynRcvd => self.reset(w, i),
+            State::SynRcvd | State::SynSent => self.reset(w, i),
             State::Established | State::CloseWait if !c.fin_queued => {
                 c.fin_queued = true;
                 c.fin_seq = c.snd_una.wrapping_add(c.tx_len);
