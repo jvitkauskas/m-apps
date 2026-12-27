@@ -483,7 +483,8 @@ fn pressed_buttons(m: &Model) -> u32 {
         down |= 1
             << if m.selected >= m.count {
                 B_EJECT
-            } else if m.mode == PLAYING {
+            } else if m.mode == PAUSED {
+                // The press has been acted on already: this is what it did.
                 B_PAUSE
             } else {
                 B_PLAY

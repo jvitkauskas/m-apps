@@ -186,6 +186,14 @@ fn main() {
         ui.update(pix, &m, 100, &mut Plain);
     }
     save(dir, "5-paused");
+    // PLAY still held after it paused, and after it went on.
+    m.keys = 4;
+    ui.update(pix, &m, 0, &mut Plain);
+    save(dir, "5-pause-pressed");
+    m.mode = PLAYING;
+    ui.update(pix, &m, 0, &mut Plain);
+    save(dir, "5-play-pressed");
+    m.keys = 0;
 
     let empty = Model {
         mode: STOPPED,
