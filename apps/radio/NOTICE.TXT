@@ -1,0 +1,44 @@
+Radio, from m-apps: https://github.com/tidelands/m-apps
+This file was built from @SOURCE@
+
+Radio's own code (apps/radio) is part MPL-2.0, Copyright (C) 2026 Charles Vestal, and part MIT,
+Copyright (c) 2026 Julius Vitkauskas and Charles Vestal (LICENSE in the source): each file says
+which. The MPL-2.0 is at https://mozilla.org/MPL/2.0/ and in the source as LICENSES/MPL-2.0.txt.
+
+These parts are MPL-2.0 too. Their source is in m-apps at the address above.
+- The radio's start-up and WiFi path (apps/wifi/bsp/), from w0ts/fm1-base
+  (https://github.com/w0ts/fm1-base) and felucca-bsp (https://github.com/hugelton/felucca-bsp),
+  and the WPA2 station, its crypto and the IP layer (apps/wifi/wifi_sta.rs, wifi_crypto.rs,
+  wifi_ip.rs), from Optimist (https://github.com/w0ts/optimist). Some are offered as
+  "GPL-3.0-only OR MPL-2.0" and are taken here under MPL-2.0.
+    Copyright (C) 2026 Henri David (hdavid), Optimist
+    Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+    Copyright (C) 2026 Charles Vestal
+- Joining a network (apps/wifi/net.rs), after fm1-base's device/wifi_own.c,
+  Copyright (C) 2026 Henri David (hdavid), Optimist.
+- TCP (apps/share/tcp.rs), from Card Share, Copyright (C) 2026 Charles Vestal.
+- The sound output (kit/audio.rs), the timer's tick (kit/tick.rs), the keys (kit/keys.rs) and the
+  panel (kit/panel.rs), adapted from felucca-bsp:
+    Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+    Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+    Copyright (C) 2026 Charles Vestal
+- Typing on the piano keys (kit/textentry.rs), Copyright (C) 2026 Charles Vestal, adapted from
+  fm1-radio.
+- The VOL knob (kit/pot.rs), taken from SloppyLoops
+  (https://github.com/sloppyloops/fm1-appstore), which follows felucca-bsp.
+
+The list of networks (apps/wifi/wifilist.rs) and the hardware SHA-1 are MIT, Copyright (c) 2026
+Julius Vitkauskas.
+
+The MP3 decoder (apps/mp3/minimp3.rs) is a Rust port of minimp3
+(https://github.com/lieff/minimp3), which its authors dedicated to the public domain
+(CC0-1.0). The port is CC0-1.0 too.
+
+HTTPS is BearSSL (https://www.bearssl.org), under the MIT license, below.
+
+The list of stations comes from radio-browser.info (https://www.radio-browser.info), a community
+directory. The stations and what they play belong to their owners.
+
+The text is drawn in Barlow Semi Condensed, under the SIL Open Font License 1.1, below.
+
+The radio's coexistence tables and calibration (Apache-2.0) are JieLi's; the license is below.

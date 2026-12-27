@@ -158,9 +158,9 @@ Each app has a folder of its own in `/MBOOT/APPS`, as the Homebrew Channel has t
 /MBOOT/APPS/MP3/...            the app's own files
 ```
 
-`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi, share, sampler and files. Copy it to the card's root.
+`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi, share, sampler, files and radio. Copy it to the card's root.
 
-**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, Files, MP3 Player, Sampler, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
+**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, Files, MP3 Player, Radio, Sampler, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
 
 `META.TXT` is plain text, lines of `key=value`, and every line is optional:
 
@@ -348,6 +348,23 @@ Finder's copy, rename, delete and new folder work, as do LOOM-8's samples page t
 
 `tests/share_tcp_test.py` sends data through the TCP and back over a network that loses and reorders segments, `share_smb_test.py` runs SMB sessions as macOS has them on files in memory, `share_mdns_test.py` asks the questions macOS asks, `share_look_test.py` draws the screens, in strips and whole, and `share_card_test.py` runs the card's side on images made by `mkfs.fat`, which `fsck.fat` checks after.
 
+### radio
+
+Internet radio over WiFi: MP3 stations by http and https, from [radio-browser.info](https://www.radio-browser.info), a community directory. It joins the network `WIFI.TXT` says to use (see `wifi`), and needs a card mod.
+
+- **Finding a station:** the home screen has Favorites, Recent, Popular, Countries, Genres and Search, which takes a name typed on the piano keys. Only stations listed as MP3 are shown.
+- **Keys:** SELECT, or OCT- and OCT+ (`<` and `>` on the SMK-37), moves, PLAY opens or plays, and HOME (SEQ REC) goes back. The station keeps playing while you look for another. While the player shows, PLAY stops it and OCT- and OCT+ change the station.
+- **Favorites:** hold PLAY on a station to add it or take it out. They're in `/RADIO.TXT`, up to 64, a station a line: its address, then its name. You can add your own there, such as a station the directory doesn't have.
+- **Recent** has the last 20 stations, newest first, in `/RADIO-RECENT.TXT`. A station goes in once it has played for 10 seconds.
+- **Recording:** REC (FX on the SMK-37) records what you hear to `/samples/RAD001.WAV`, the next number each time, as 16-bit stereo at 44.1 kHz. REC again stops and saves it. It goes where the card has a long stretch free, as a WAV in many pieces can be slow or impossible for a firmware to play from the card. Check a station's terms before you share or release what you record.
+- **HTTPS** is BearSSL's TLS 1.2. **Certificates aren't checked**, as the unit has no clock to check them by, so the encryption doesn't prove who is at the other end.
+- **What it doesn't play:** AAC, Ogg and HLS stations, and servers that only speak TLS 1.3.
+- **When a stream runs dry** it goes quiet until about 24 KB have come, and it connects again if the station stops sending.
+- **The volume** is the FM-1's VOL knob. On the SMK-37 it plays at full volume, as that knob isn't read there. Radio hasn't been run on an SMK-37.
+- **`make build/any/radio.app RADIO_TEST=log`** builds one that adds a line for each station to `/RADIO.LOG`: how long it took, how often it ran dry, and how much of the stack was never used.
+
+`tests/radio_test.py` runs the whole app by its keys on a card image, reads lists as the directory sends them, and connects over a network that loses segments.
+
 ## License
 
 MIT, as m-bootloader is. See [LICENSE](LICENSE). Some parts have their own licences, and each file's header says which:
@@ -361,8 +378,10 @@ MIT, as m-bootloader is. See [LICENSE](LICENSE). Some parts have their own licen
 - `unbrick` is built from the `m-unbricker` submodule (MIT). It holds glyphs rendered from DejaVu Sans (Bitstream Vera licence and public domain), and its own list in `m-unbricker/THIRD-PARTY.md`.
 - `apps/wifi`'s radio and WiFi stack are from fm1-base and felucca-bsp: MPL-2.0, "GPL-3.0-only OR MPL-2.0" (taken here as MPL-2.0), and Apache-2.0 for three files from JieLi's SDK. `apps/wifi/net.rs` is MPL-2.0, as it follows fm1-base's `wifi_own.c`. `apps/wifi/bsp/README.md` lists them.
 - `apps/share` is MPL-2.0, with the WiFi app's stack (above).
+- `apps/radio` is part MPL-2.0 and part MIT, with the WiFi app's stack and Card Share's TCP. Each file says which.
+- `third_party/bearssl` is [BearSSL](https://www.bearssl.org), MIT, unchanged. `VERSION` there says which commit.
 - `kit/font_data.rs` is Barlow Semi Condensed, under the SIL Open Font License 1.1 (`LICENSES/OFL-1.1-Barlow.txt`), as 4-bit alpha made by fm1-base's `tools/gen_font.py`.
 
 The MPL-2.0 and Apache-2.0 texts are in `LICENSES/`, with the font's licence.
 
-**A built app carries its own notice.** An app with any of these in it has a `NOTICE.TXT` beside it on the card and in its release tar, as these licences ask of a copy given to someone: what's under which licence, by whom, a link to the source it was built from, and the font licences in full. `make card` writes it from `apps/<app>/NOTICE.TXT`, with `@SOURCE@` made the commit's (or tag's) address, then each file in `<app>_LICENSES` in the `Makefile`. The launcher's is `apps/picker/NOTICE.TXT`, in `/MBOOT`. Today these have one: `tone` and `mp3` (MPL-2.0 sound output; `mp3` also the MPL-2.0 tick, panel, keys and VOL knob, and credits minimp3), `files` (the same as `mp3`, and the typing, the Barlow font), `slots` (MPL-2.0 tick, panel, keys and typing, the Barlow font), `usbdisk` (MPL-2.0 tick, panel and keys, the Barlow font), the launcher (the MPL-2.0 tick, panel and keys, the Barlow font), `unbrick` (the DejaVu glyphs), `wifi` (the MPL-2.0 and Apache-2.0 radio and WiFi stack, tick, panel, keys and typing, the Barlow font; the Apache-2.0 text in full), `share` (the same stack, tick, panel and keys, the Barlow font), and `sampler` (MPL-2.0 sound output, USB audio, tick, panel, keys, typing and VOL knob, the Barlow font). An app using none of them needs no notice: `hello`, `crashtest`, `hangtest` and `jpeg` are MIT throughout.
+**A built app carries its own notice.** An app with any of these in it has a `NOTICE.TXT` beside it on the card and in its release tar, as these licences ask of a copy given to someone: what's under which licence, by whom, a link to the source it was built from, and the font licences in full. `make card` writes it from `apps/<app>/NOTICE.TXT`, with `@SOURCE@` made the commit's (or tag's) address, then each file in `<app>_LICENSES` in the `Makefile`. The launcher's is `apps/picker/NOTICE.TXT`, in `/MBOOT`. Today these have one: `tone` and `mp3` (MPL-2.0 sound output; `mp3` also the MPL-2.0 tick, panel, keys and VOL knob, and credits minimp3), `files` (the same as `mp3`, and the typing, the Barlow font), `slots` (MPL-2.0 tick, panel, keys and typing, the Barlow font), `usbdisk` (MPL-2.0 tick, panel and keys, the Barlow font), the launcher (the MPL-2.0 tick, panel and keys, the Barlow font), `unbrick` (the DejaVu glyphs), `wifi` (the MPL-2.0 and Apache-2.0 radio and WiFi stack, tick, panel, keys and typing, the Barlow font; the Apache-2.0 text in full), `share` (the same stack, tick, panel and keys, the Barlow font), `radio` (what `share` and `mp3` have, the typing, and BearSSL's license), and `sampler` (MPL-2.0 sound output, USB audio, tick, panel, keys, typing and VOL knob, the Barlow font). An app using none of them needs no notice: `hello`, `crashtest`, `hangtest` and `jpeg` are MIT throughout.

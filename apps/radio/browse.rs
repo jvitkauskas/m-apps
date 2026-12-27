@@ -585,6 +585,7 @@ impl<'a> Browser<'a> {
                 m.title = Line::of("Search");
                 m.name = Line::EMPTY.bytes(self.words());
                 (m.layer, m.held, m.cursor) = (self.layer, self.held, self.blink < 500);
+                m.hint = Line::of(if self.smk { "Hold < for ABC, > for 123" } else { "Hold OCT- for ABC, OCT+ for 123" });
                 m.bar = Line::of("PLAY SEARCH");
                 m.keys = key("CANCEL");
             }

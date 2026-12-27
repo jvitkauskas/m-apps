@@ -247,6 +247,7 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, [u8; R], [u8; T]> {
 
 impl<'a> Tcp<1, &'a mut [u8], &'a mut [u8]> {
     /// One connection, with these as its rings.
+    #[allow(dead_code)] // (Radio's)
     pub fn lent(rx: &'a mut [u8], tx: &'a mut [u8]) -> Self {
         assert!(rx.len().is_power_of_two() && tx.len().is_power_of_two() && rx.len() <= 65535 * 2);
         Tcp::with([Conn::over(rx, tx)])

@@ -33,6 +33,10 @@ The apps
 - Files: plays sounds, reads text and Markdown, and makes, renames, moves,
   copies and deletes files and folders. Hold PLAY (SEQ PLAY) on one for more.
 - MP3 Player: plays the MP3 files in the card's root.
+- Radio: plays internet radio over WiFi. Browse stations by country or genre,
+  or search by name. Hold PLAY on a station to keep it in Favorites. REC
+  records what you hear to a WAV in the card's samples folder. Choose a
+  network in the WiFi app first. It hasn't been tried on an SMK-37 yet.
 - Sampler: records a computer or phone over USB, and saves it as a WAV in the
   card's samples folder. It hasn't been tried on an SMK-37 yet.
 - Slots: keeps firmware and its settings on the card, and swaps between them.
