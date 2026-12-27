@@ -30,6 +30,8 @@ The apps
   sharing.
   Use only on a trusted network. Anyone on it can read and write the card,
   including WIFI.TXT, while Card Share is running.
+- Files: plays sounds, reads text and Markdown, and makes, renames, moves,
+  copies and deletes files and folders. Hold PLAY (SEQ PLAY) on one for more.
 - MP3 Player: plays the MP3 files in the card's root.
 - Sampler: records a computer or phone over USB, and saves it as a WAV in the
   card's samples folder. It hasn't been tried on an SMK-37 yet.
