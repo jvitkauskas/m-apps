@@ -11,6 +11,8 @@ const COPY: usize = 4096;
 const IN_SECTOR: usize = 128;
 /// Kept free, for the folder.
 const SPARE_KB: u32 = 256;
+/// Looked for free in a row, so that a take isn't in pieces all over the card.
+const STRETCH_KB: u32 = 64 * 1024;
 /// A WAV's sizes are 32 bits, and not every reader takes the last one.
 const MOST_KB: u32 = 2_000_000;
 
@@ -119,6 +121,7 @@ impl Store {
             Err(e) => return Err(e),
         }
         gone(self.files.remove(TAKE))?;
+        let _ = self.files.seek_stretch(STRETCH_KB);
         let (_, free) = self.files.space()?;
         Ok(free.saturating_sub(SPARE_KB).min(MOST_KB) * (1024 / FRAME))
     }
