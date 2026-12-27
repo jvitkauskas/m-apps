@@ -78,6 +78,7 @@ pub struct Scene<'a> {
 
 // ---- colour ----
 
+#[inline(always)]
 fn mix(under: u16, over: u16, a: u32, of: u32) -> u16 {
     let (r, g, b) = (u32::from(under >> 11), u32::from(under >> 5) & 63, u32::from(under) & 31);
     let (rr, gg, bb) = (u32::from(over >> 11), u32::from(over >> 5) & 63, u32::from(over) & 31);
@@ -233,6 +234,9 @@ fn bubble_px(mut c: u16, b: &Bubble, x: i32, y: i32) -> u16 {
     c
 }
 
+/// Where the bar says which app is marked: left, top, right and bottom, so as to draw that alone again.
+pub const BAR_AT: [i32; 4] = [N * 2 / 5, BAR_Y + 4, N, BAR_Y + 21];
+
 /// The rows a tile covers, its shadow and glow included, so as to draw them again.
 pub fn tile_rows(slot: u32) -> (i32, i32) {
     let y = TILE_Y0 + slot as i32 * TILE_STEP;
@@ -270,6 +274,7 @@ impl<'a> Scene<'a> {
     }
 
     /// colour c at alpha a (0..16) over the layer at i
+    #[inline(always)]
     fn over(&mut self, i: usize, c: u16, a: u32) {
         if a == 0 {
             return;
@@ -287,23 +292,57 @@ impl<'a> Scene<'a> {
         self.layer.alpha[i] = out as u8;
     }
 
+    /// colour c at alpha a (0..16) over the layer from i to end
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
+    fn over_row(&mut self, i: usize, end: usize, c: u16, a: u32) {
+        if a == 0 || i >= end {
+            return;
+        }
+        if a >= 16 {
+            self.layer.colour[i..end].fill(c);
+            self.layer.alpha[i..end].fill(16);
+            return;
+        }
+        for i in i..end {
+            self.over(i, c, a);
+        }
+    }
+
     /// a rounded rectangle in colour c at alpha a, its edge soft pixels wide; ring > 0 draws only a band that wide
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     #[allow(clippy::too_many_arguments)]
     fn shape(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16, a: u32, soft: i32, ring: i32) {
         let m = soft / 2 + 1;
+        let alpha = |px: i32, py: i32| {
+            let d = distance(px, py, x, y, w, h, r);
+            let mut k = cover(d, soft);
+            if ring != 0 && k != 0 {
+                k = k * (16 - cover(d + ring * 16, soft)) / 16;
+            }
+            a * k / 16
+        };
+        let (left, right) = ((x - m).max(0), (x + w + m).min(N));
+        // Between the corners a row is all one alpha, if the corners are bigger than the edge is soft: only the rows'
+        // distance counts there, or it's so far inside that it's covered whole.
+        let (from, to) = if (r - ring) * 2 >= soft {
+            let from = (x + r).max(left);
+            (from, (x + w - r).min(right).max(from))
+        } else {
+            (right, right)
+        };
         for py in (y - m).max(0)..(y + h + m).min(N) {
-            for px in (x - m).max(0)..(x + w + m).min(N) {
-                let d = distance(px, py, x, y, w, h, r);
-                let mut k = cover(d, soft);
-                if ring != 0 && k != 0 {
-                    k = k * (16 - cover(d + ring * 16, soft)) / 16;
-                }
-                self.over((py * N + px) as usize, c, a * k / 16);
+            let row = py * N;
+            for px in (left..from).chain(to..right) {
+                self.over((row + px) as usize, c, alpha(px, py));
+            }
+            if from < to {
+                self.over_row((row + from) as usize, (row + to) as usize, c, alpha((from + to) / 2, py));
             }
         }
     }
 
     /// s with the pen at x and the face's top at y, scale/8 times its size, smoothed when scaled: the pen after it
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     fn text(&mut self, x: i32, y: i32, f: &Font, s: &[u8], c: u16, scale: i32) -> i32 {
         let mut pen = x * 8;
         for &ch in s {
@@ -447,8 +486,9 @@ impl<'a> Scene<'a> {
     /// The bar at the bottom: where the selection is (such as 3 / 7), and the keys, or a note in its colour instead.
     pub fn bar(&mut self, at: &[u8], keys: &[u8], note: &[u8], note_colour: u16) {
         self.layer.alpha[(BAR_Y * N) as usize..].fill(0);
-        self.shape(0, BAR_Y, N, N - BAR_Y, 0, 0xffff, 9, 1, 0);
-        self.shape(0, BAR_Y, N, 1, 0, LINE, 16, 1, 0);
+        let (top, below, end) = ((BAR_Y * N) as usize, ((BAR_Y + 1) * N) as usize, PIXELS);
+        self.over_row(top, below, LINE, 16);
+        self.over_row(below, end, 0xffff, 9);
         let mark = self.text(12, BAR_Y + 7, &FONT_B, b"m-apps", WORDMARK, 12);
         if !at.is_empty() {
             self.text(N - 12 - text_w(&FONT_XS, at, 8), BAR_Y + 5, &FONT_XS, at, DIM, 8);
@@ -462,6 +502,7 @@ impl<'a> Scene<'a> {
     }
 
     /// The pixels of x0..x1 by y0..y1 (exclusive), RGB565 big-endian, x1-x0 to a row.
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn render(&self, x0: i32, y0: i32, x1: i32, y1: i32, out: &mut [[u8; 2]]) {
         if x1 <= x0 {
             return;
@@ -478,6 +519,8 @@ impl<'a> Scene<'a> {
                 }
             }
             let on = &on[..n];
+            // the background repeats every four pixels
+            let behind = [back(0, y), back(1, y), back(2, y), back(3, y)];
             let row = (y * N) as usize;
             let (a, c) = (row + x0 as usize, row + x1 as usize);
             let (a, c) = (&self.layer.alpha[a..c], &self.layer.colour[a..c]);
@@ -485,7 +528,7 @@ impl<'a> Scene<'a> {
                 let p = if ax >= 16 {
                     cx
                 } else {
-                    let mut p = back(x, y);
+                    let mut p = behind[(x & 3) as usize];
                     for b in on {
                         p = bubble_px(p, b, x, y);
                     }
