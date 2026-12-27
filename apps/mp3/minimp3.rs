@@ -1659,6 +1659,8 @@ pub fn mp3dec_init(dec: &mut Mp3Dec) {
 
 /// Finds the next frame in mp3 and decodes it into pcm, if pcm is given: returns how many samples it made for each
 /// channel, 0 if it made none. With no frame found, it only sets `info.frame_bytes`, to the bytes it skipped.
+/// Never inlined, or its 16 KB of stack are the caller's all the time.
+#[inline(never)]
 #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
 pub fn mp3dec_decode_frame(
     dec: &mut Mp3Dec,

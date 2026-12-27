@@ -510,6 +510,7 @@ struct App {
     answer: String,
     asked: String,
     hold: bool,
+    heard: u32,
     work: String,
 }
 
@@ -531,6 +532,14 @@ impl App {
                 Want::Favorites => {
                     let r = self.b.favorites.read(&mut self.files, Some(self.b.list)).map_err(|_| "The card failed");
                     self.b.loaded(r);
+                }
+                Want::Recent => {
+                    let r = favorites::recent(&mut self.files, self.b.list).map_err(|_| "The card failed");
+                    self.b.loaded(r);
+                }
+                Want::Heard => {
+                    self.heard += 1;
+                    self.b.was_heard(&mut self.files).unwrap();
                 }
                 Want::Favorite(add) => {
                     let r = self.b.favorite_on(&mut self.files, add).map_err(|_| "The card failed");
@@ -610,14 +619,21 @@ fn app(card: &str, out: &str, work: &str) {
         answer: stations(),
         asked: String::new(),
         hold: false,
+        heard: 0,
         work: work.into(),
     };
     a.tick(Input::default());
-    assert_eq!(a.rows(), ["Favorites", "Popular", "Countries", "Genres", "Search"]);
+    assert_eq!(a.rows(), ["Favorites", "Recent", "Popular", "Countries", "Genres"]);
     a.shot("home");
     a.play();
     assert!(a.title() == "Favorites" && a.rows().is_empty());
     a.shot("no-favorites");
+    a.back();
+
+    a.turn(1);
+    a.play();
+    assert!(a.title() == "Recent" && a.rows().is_empty());
+    a.shot("nothing-heard");
     a.back();
 
     // Popular, waited for, failing, and there.
@@ -678,8 +694,30 @@ fn app(card: &str, out: &str, work: &str) {
     a.back();
     assert!(a.title() == "Popular" && a.m.marked == 2);
     a.back();
+    a.turn(-9);
     assert_eq!(a.rows()[0], "Radio \"Ete\" / Ete");
+    a.turn(3);
     a.shot("home-playing");
+
+    // Those heard: the first for too short a time to be one, the last twice.
+    a.turn(-1);
+    a.play();
+    assert_eq!((a.title(), a.rows()), ("Recent", vec![]));
+    a.back();
+    for _ in 0..1000 {
+        a.tick(Input::default());
+    }
+    assert_eq!(a.heard, 1);
+    a.play();
+    assert_eq!(a.rows(), ["Radio \"Ete\" / Ete"]);
+    a.play();
+    for _ in 0..1000 {
+        a.tick(Input::default());
+    }
+    assert_eq!(a.heard, 2);
+    a.back();
+    assert_eq!(a.rows().len(), 1);
+    a.back();
 
     // The favorites: one taken out while it's on.
     a.turn(-1);
@@ -701,7 +739,7 @@ fn app(card: &str, out: &str, work: &str) {
     let countries = format!("{HEAD}[{}]", countries.join(","));
     let good = std::mem::replace(&mut a.answer, countries.clone());
     a.turn(-9);
-    a.turn(3);
+    a.turn(4);
     a.play();
     assert_eq!((a.title(), a.asked.as_str()), ("Countries", "/json/countries?hidebroken=true"));
     a.turn(100);
@@ -749,8 +787,27 @@ fn app(card: &str, out: &str, work: &str) {
     a.back();
     assert_eq!(a.back(), Want::Leave);
     hand_made(&mut a);
+    history(&mut a);
     records(&mut a);
     println!("the app OK");
+}
+
+/// Those heard: the last first, each once, and only so many.
+fn history(a: &mut App) {
+    a.files.truncate(favorites::RECENT, 0).unwrap();
+    a.files.write(favorites::RECENT, 0, b"# mine\nhttp://x/ X\nno station").unwrap();
+    let long = "z".repeat(230);
+    for i in (0..30).chain([25, 29]) {
+        favorites::heard(&mut a.files, format!("http://h{i}/{long}").as_bytes(), format!("H{i}").as_bytes()).unwrap();
+        if i == 1 {
+            favorites::recent(&mut a.files, a.b.list).unwrap();
+            assert_eq!(names(a.b.list), ["H1", "H0", "X"]);
+        }
+    }
+    favorites::recent(&mut a.files, a.b.list).unwrap();
+    let want: Vec<String> = [29, 25, 28, 27, 26].into_iter().chain((10..25).rev()).map(|i| format!("H{i}")).collect();
+    assert_eq!(names(a.b.list), want);
+    fsck(&a.work);
 }
 
 /// A file from a computer.

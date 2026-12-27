@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What Radio does with the keys: the first list, those of stations, countries and genres, typing what to look for, and
 //! the station on. It touches no hardware, so tests/radio_host.rs works it by its keys.
-use crate::favorites::Favorites;
+use crate::favorites::{self, Favorites};
 use crate::http::Text;
 use crate::list::{ADDRESS, ASKED, Item, List, Reads};
 use crate::look::{Icon, LIST_ROWS, ListRow, Model, Page, Tone};
@@ -13,6 +13,8 @@ use kit::textentry;
 /// How long PLAY is held to make a station a favorite, or not one.
 const HOLD_MS: u32 = 600;
 const NOTE_MS: u32 = 4000;
+/// How long a station plays to be one of those heard.
+const HEARD_MS: u32 = 10_000;
 pub const TYPED: usize = 30;
 
 /// What the keys did since the last tick.
@@ -44,6 +46,9 @@ pub enum Want {
     Ask(Reads),
     /// The favorites into the list; loaded() then.
     Favorites,
+    /// Those heard last into the list; loaded() then. And `now` to be the first of them.
+    Recent,
+    Heard,
     /// Play `now`, from the start; or stop.
     Listen,
     Stop,
@@ -66,6 +71,7 @@ enum Place {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Source {
     Favorites,
+    Recent,
     Popular,
     Countries,
     Genres,
@@ -92,6 +98,8 @@ pub struct Now {
     place: Line,
     /// Its place in the list, while that's the one it was chosen from.
     at: Option<usize>,
+    /// How long it's been heard.
+    ms: u32,
 }
 
 /// How the station does, from the app.
@@ -136,9 +144,9 @@ pub struct Browser<'a> {
     smk: bool,
 }
 
-const SECTIONS: [(&str, Icon); 5] = [
-    ("Favorites", Icon::Heart), ("Popular", Icon::Popular), ("Countries", Icon::Globe), ("Genres", Icon::Genre),
-    ("Search", Icon::Find),
+const SECTIONS: [(&str, Icon); 6] = [
+    ("Favorites", Icon::Heart), ("Recent", Icon::Clock), ("Popular", Icon::Popular), ("Countries", Icon::Globe),
+    ("Genres", Icon::Genre), ("Search", Icon::Find),
 ];
 
 impl<'a> Browser<'a> {
@@ -196,6 +204,7 @@ impl<'a> Browser<'a> {
         (self.marked, self.top, self.error, self.loading) = (marked, 0, "", true);
         match self.source {
             Source::Favorites => Want::Favorites,
+            Source::Recent => Want::Recent,
             Source::Genres => {
                 self.list.clear();
                 for (name, _) in GENRES {
@@ -269,6 +278,11 @@ impl<'a> Browser<'a> {
         if add { self.favorites.add(files, url.bytes(), name.text()) } else { self.favorites.remove(files, url.bytes()) }
     }
 
+    /// Puts `now` before the others heard.
+    pub fn was_heard(&self, files: &mut Files) -> Result<(), Fail> {
+        self.now.as_ref().map_or(Ok(()), |n| favorites::heard(files, n.url.bytes(), n.name.text()))
+    }
+
     /// Whether a list is waited for.
     pub fn loading(&self) -> bool {
         self.loading
@@ -320,7 +334,7 @@ impl<'a> Browser<'a> {
         let Some(i) = self.list.get(at) else { return Want::Nothing };
         let mut url = Text::new();
         url.set(i.url);
-        let now = Now { url, name: Line::EMPTY.bytes(i.name), place: Line::EMPTY.bytes(i.place), at: Some(at) };
+        let now = Now { url, name: Line::EMPTY.bytes(i.name), place: Line::EMPTY.bytes(i.place), at: Some(at), ms: 0 };
         if self.now.is_none() {
             self.home += 1;
         }
@@ -352,12 +366,23 @@ impl<'a> Browser<'a> {
         if i.play_up {
             self.armed = false;
         }
-        match self.place {
+        let want = match self.place {
             Place::Home => self.tick_home(i),
             Place::List => self.tick_list(i, up),
             Place::Typing => self.tick_typing(i),
             Place::Player => self.tick_player(i, up, s),
+        };
+        // A recording has the card to itself.
+        if want == Want::Nothing && s.playing && s.recording.is_none()
+            && let Some(n) = &mut self.now
+            && n.ms < HEARD_MS
+        {
+            n.ms += i.ms;
+            if n.ms >= HEARD_MS {
+                return Want::Heard;
+            }
         }
+        want
     }
 
     fn tick_home(&mut self, i: &Input) -> Want {
@@ -376,9 +401,10 @@ impl<'a> Browser<'a> {
                 Want::Nothing
             }
             Some(0) => self.open(Source::Favorites, 0),
-            Some(1) => self.open(Source::Popular, 0),
-            Some(2) => self.open(Source::Countries, 0),
-            Some(3) => self.open(Source::Genres, 0),
+            Some(1) => self.open(Source::Recent, 0),
+            Some(2) => self.open(Source::Popular, 0),
+            Some(3) => self.open(Source::Countries, 0),
+            Some(4) => self.open(Source::Genres, 0),
             _ => {
                 self.place = Place::Typing;
                 Want::Nothing
@@ -517,6 +543,7 @@ impl<'a> Browser<'a> {
                 m.page = Page::List;
                 m.title = match self.source {
                     Source::Favorites => Line::of("Favorites"),
+                    Source::Recent => Line::of("Recent"),
                     Source::Popular => Line::of("Popular"),
                     Source::Countries => Line::of("Countries"),
                     Source::Genres => Line::of("Genres"),
@@ -529,6 +556,8 @@ impl<'a> Browser<'a> {
                     (Line::of(self.error), Line::of("Press PLAY to try again."))
                 } else if self.source == Source::Favorites {
                     (Line::of("No favorites yet."), Line::of("Hold PLAY on a station to add it."))
+                } else if self.source == Source::Recent {
+                    (Line::of("Nothing yet."), Line::of("Stations you play show here."))
                 } else {
                     (Line::of("No stations found."), Line::EMPTY)
                 };

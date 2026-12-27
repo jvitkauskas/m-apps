@@ -21,6 +21,7 @@ const STATE_Y: i32 = 148;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
     Heart,
+    Clock,
     Popular,
     Globe,
     Genre,
@@ -122,6 +123,7 @@ fn heart<const H: usize>(c: &mut Canvas<H>, x: i32, y: i32, colour: u16) {
 fn icon<const H: usize>(c: &mut Canvas<H>, x: i32, y: i32, icon: Icon) {
     let colour = match icon {
         Icon::Heart => HEART,
+        Icon::Clock => ORANGE,
         Icon::Popular => GOLD,
         Icon::Globe | Icon::More => BLUE,
         Icon::Genre => PURPLE,
@@ -132,6 +134,11 @@ fn icon<const H: usize>(c: &mut Canvas<H>, x: i32, y: i32, icon: Icon) {
     c.shape(x, y, 22, 22, 6, colour, 16, 1);
     match icon {
         Icon::Heart => heart(c, x + 5, y + 6, WHITE),
+        Icon::Clock => {
+            c.shape(x + 4, y + 4, 14, 14, 7, WHITE, 16, 1);
+            c.fill(x + 10, y + 7, 2, 5, colour);
+            c.fill(x + 10, y + 10, 5, 2, colour);
+        }
         Icon::Popular => {
             for (i, h) in [5, 9, 13].into_iter().enumerate() {
                 c.fill(x + 4 + i as i32 * 5, y + 17 - h, 4, h, WHITE);
