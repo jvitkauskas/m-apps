@@ -66,8 +66,11 @@ pub fn piano(set: u64) -> u32 {
 }
 
 pub const KNOBS: usize = 4;
-/// Knobs 1 to 4: the columns of A and B, and their row.
-const WIRES: [(usize, usize, u32); KNOBS] = [(8, 9, 1), (8, 9, 0), (6, 7, 0), (4, 5, 0)];
+/// The SELECT knob, after knobs 1 to 4. The SMK-37 has none.
+pub const SELECT: usize = KNOBS;
+const ALL_KNOBS: usize = KNOBS + 1;
+/// Knobs 1 to 4, then SELECT: the columns of A and B, and their row.
+const WIRES: [(usize, usize, u32); ALL_KNOBS] = [(8, 9, 1), (8, 9, 0), (6, 7, 0), (4, 5, 0), (0, 1, 0)];
 /// The SMK-37's K1 to K4: the columns of A and B, in row 7.
 const SMK_WIRES: [(usize, usize, u32); KNOBS] = [(9, 10, 7), (3, 4, 7), (1, 2, 7), (11, 12, 7)];
 /// The SMK-37's buttons: which it is, its column << 4 | row, and its light's group << 4 | line.
@@ -132,7 +135,7 @@ impl Knob {
 pub struct Panel {
     column: usize,
     raw: [u8; SMK_COLUMNS],
-    knobs: [Knob; KNOBS],
+    knobs: [Knob; ALL_KNOBS],
     open: [u8; IDS],
     held: u64,
     /// The SMK-37's lights are in two groups, a frame each.
@@ -163,7 +166,7 @@ static LIT: Shared = Shared::new();
 static GLOW: Shared = Shared::new();
 static PRESSED: Shared = Shared::new();
 static HELD: Shared = Shared::new();
-static TURNS: [AtomicI32; KNOBS] = [const { AtomicI32::new(0) }; KNOBS];
+static TURNS: [AtomicI32; ALL_KNOBS] = [const { AtomicI32::new(0) }; ALL_KNOBS];
 
 /// The buttons pressed since the last call.
 pub fn pressed() -> u64 {
@@ -209,11 +212,17 @@ pub fn board_keys() -> u32 {
     board_buttons().into_iter().filter(|&(_, button)| held & button != 0).fold(0, |keys, (key, _)| keys | key)
 }
 
-/// As `kit::keys::scan()`, which can't be called while the tick reads the keys.
+/// As `kit::keys::scan()`, which can't be called while the tick reads the keys. A click of SELECT is PREV or NEXT
+/// pressed.
 pub fn scan(k: &mut crate::keys::Keys) {
     let (down, new) = (held(), pressed());
     (k.piano, k.buttons) = as_keys(down);
     (k.piano_pressed, k.buttons_pressed) = as_keys(new);
+    k.buttons_pressed |= match turned_once(SELECT) {
+        0 => 0,
+        1.. => crate::keys::NEXT,
+        _ => crate::keys::PREV,
+    };
 }
 
 /// A set's piano keys and buttons, as `kit::keys::Keys` has them.
@@ -260,6 +269,7 @@ pub fn start(on_smk: bool) {
     for (shared, v) in [(&LIT, 0), (&GLOW, 0), (&PRESSED, 0), (&HELD, u64::MAX)] {
         shared.set(v);
     }
+    TURNS.iter().for_each(|t| t.store(0, Relaxed));
     // Safety: the tick isn't running.
     let own = unsafe { OWN.get() };
     *own = Panel::new();
@@ -330,6 +340,21 @@ pub fn turned(knob: usize) -> i32 {
     })
 }
 
+/// One click of those since the last call: -1, 0 or 1. A few of the rest wait for the next calls, so that a list that
+/// takes a while to draw doesn't go on moving long after the knob has stopped.
+pub fn turned_once(knob: usize) -> i32 {
+    crate::tick::alone(|| {
+        let n = TURNS[knob].load(Relaxed);
+        TURNS[knob].store((n - n.signum()).clamp(-2, 2), Relaxed);
+        n.signum()
+    })
+}
+
+/// Where SELECT has moved a list's cursor, from `at`, with `last` the last place. It stops at the ends.
+pub fn scrolled(at: u32, last: u32) -> u32 {
+    at.saturating_add_signed(turned(SELECT)).min(last)
+}
+
 /// For the sampler's test build: a button pressed and a knob turned, as if by hand, and what the unit's own were.
 static HARDWARE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
@@ -349,7 +374,7 @@ impl Panel {
     /// All zeros but the knobs, which are known at the first frame.
     pub const fn new() -> Panel {
         // Held to start with, so that what opened the app isn't a press.
-        Panel { column: 0, raw: [0; SMK_COLUMNS], knobs: [Knob::new(); KNOBS], open: [0; IDS], held: u64::MAX, group: 0, phy: 0 }
+        Panel { column: 0, raw: [0; SMK_COLUMNS], knobs: [Knob::new(); ALL_KNOBS], open: [0; IDS], held: u64::MAX, group: 0, phy: 0 }
     }
 
     /// The rows as inputs with pull-ups. After board_init(), which has the rest.
@@ -466,7 +491,8 @@ impl Panel {
             }
         }
         HELD.set(self.held);
-        for ((knob, (a, b, row)), turns) in self.knobs.iter_mut().zip(if smk() { SMK_WIRES } else { WIRES }).zip(&TURNS) {
+        let wires: &[(usize, usize, u32)] = if smk() { &SMK_WIRES } else { &WIRES };
+        for ((knob, &(a, b, row)), turns) in self.knobs.iter_mut().zip(wires).zip(&TURNS) {
             let n = knob.step((self.raw[a] >> row & 1) << 1 | self.raw[b] >> row & 1);
             if n != 0 {
                 turns.store(turns.load(Relaxed) + n, Relaxed);

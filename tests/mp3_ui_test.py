@@ -16,5 +16,5 @@ with tempfile.TemporaryDirectory() as folder:
     result = subprocess.run([host, out], capture_output=True, text=True, timeout=120)
     if result.returncode:
         sys.exit(result.stdout+result.stderr)
-    assert len(list(out.glob('*.ppm'))) == 7
+    assert len(list(out.glob('*.ppm'))) == 8
 print('mp3 ui OK')
