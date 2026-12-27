@@ -9,7 +9,7 @@ use kit::hw::{Reg, sync_cpu};
 use kit::keys::{self, Keys};
 use kit::mboot::formats::{self, App, AppState, Flash, Header, Work};
 use kit::platform::{Chip, flash_init, flash_jedec, flash_uid, hal_delay_us, hal_efuse, hal_reset};
-use kit::{Global, app, card, display, log, textentry};
+use kit::{Global, app, card, display, log, panel, textentry};
 
 mod screens;
 mod slotfile;
@@ -164,11 +164,17 @@ impl State {
     }
 
     /// Waits for a key, scanning the matrix. `tick`, if true, runs the naming page's tick each poll.
+    /// The buttons that do something on a list or a slot's page: those that move, REC, which goes back, and PLAY.
+    fn lights(&self, play: bool) {
+        let (prev, next) = panel::prev_next();
+        panel::lights(0, prev | next | panel::REC | if play { panel::PLAY } else { 0 });
+    }
+
     fn next_press(&mut self, tick: bool) {
         loop {
             hal_delay_us(POLL_US);
             app::feed();
-            keys::scan(&mut self.keys);
+            panel::scan(&mut self.keys);
             if tick {
                 self.name_tick(POLL_US / 1000);
             }
@@ -230,6 +236,7 @@ impl State {
 
     /// Redraws while the layer keys change, which are held rather than pressed, and blinks the cursor.
     fn name_tick(&mut self, ms: u32) {
+        textentry::lights(textentry::layer(self.keys.buttons), panel::PLAY | panel::REC);
         let layers = self.keys.buttons & (keys::OCT_DOWN | keys::OCT_UP);
         let was = self.blink_ms < BLINK_MS;
         self.blink_ms = (self.blink_ms + ms) % (2 * BLINK_MS);
@@ -273,13 +280,14 @@ impl State {
         let needed = if actions[at] == Action::Delete { DELETE_HOLD_MS } else { LOAD_HOLD_MS };
         let mut shown = 0;
         let started = TIMER_COUNT.read();
+        panel::lights(panel::PLAY, 0);
         loop {
             let ms = TIMER_COUNT.read().wrapping_sub(started) / TICKS_PER_MS;
             if ms >= needed {
                 return true;
             }
             app::feed();
-            keys::scan(&mut self.keys);
+            panel::scan(&mut self.keys);
             if self.keys.buttons & keys::PLAY == 0 {
                 return false;
             }
@@ -310,6 +318,7 @@ impl State {
             let slot = &self.slots.list[index];
             screens::screen_slot(self.ui.canvas, slot, self.board, here, pending, actions, at, 0);
             self.ui.canvas.send_all(&mut Sending::plain());
+            self.lights(true);
             self.next_press(false);
             let pressed = self.keys.buttons_pressed;
             if pressed & keys::REC != 0 {
@@ -354,7 +363,6 @@ fn main(lsb_mhz: u32) -> i32 {
         layers_shown: 0,
     };
     board_init(board == 2);
-    keys::init(board == 2);
     display::init(board);
     s.ui.canvas.forget();
     screens::screen_work(s.ui.canvas, b"Reading the card", b"", false);
@@ -395,8 +403,8 @@ fn main(lsb_mhz: u32) -> i32 {
         selection = screens::place(s.slots, view, i);
     }
     // The key that started this, still held, doesn't count.
-    keys::scan(&mut s.keys);
-    keys::scan(&mut s.keys);
+    panel::start(board == 2);
+    panel::scan(&mut s.keys);
     loop {
         let items = screens::screen_items(s.slots, view);
         if selection >= items {
@@ -423,6 +431,7 @@ fn main(lsb_mhz: u32) -> i32 {
         s.ui.canvas.send_all(&mut Sending::plain());
         note = None;
         note_colour = RED;
+        s.lights(card_ok || screens::item(s.slots, view, selection) == Item::Back);
         s.next_press(false);
         let pressed = s.keys.buttons_pressed;
         let back = pressed & keys::REC != 0;
@@ -441,6 +450,7 @@ fn main(lsb_mhz: u32) -> i32 {
                 if card_ok {
                     s.leave_card();
                 }
+                panel::stop();
                 board_restore();
                 return 0;
             }
@@ -456,7 +466,7 @@ fn main(lsb_mhz: u32) -> i32 {
                 if !s.ask_name() {
                     continue;
                 }
-                note = s.on_card(|slots, ui, typed| slots.save_new(&Chip, ui, typed));
+                note = panel::dark(|| s.on_card(|slots, ui, typed| slots.save_new(&Chip, ui, typed)));
                 log!("save: ", note.unwrap_or("ok"));
                 if note.is_none() {
                     here = s.find_here();
@@ -469,7 +479,7 @@ fn main(lsb_mhz: u32) -> i32 {
             let Item::Slot(index) = chosen else { continue };
             let action = s.slot_page(index, Some(index) == here, Some(index) == pending);
             if action == Action::Delete {
-                note = s.on_card(|slots, _, _| slots.delete(index));
+                note = panel::dark(|| s.on_card(|slots, _, _| slots.delete(index)));
                 log!("delete: ", note.unwrap_or("ok"));
                 if note.is_none() {
                     note = Some("Deleted");
@@ -479,6 +489,8 @@ fn main(lsb_mhz: u32) -> i32 {
             } else if action == Action::Load {
                 // The guard stays on: each sector feeds it, so only a real hang reaches it, and it ends in download mode
                 // rather than a unit that needs switching off. Off only for the reset, which should start the firmware.
+                // The lights and their interrupt are off, as this writes flash.
+                panel::stop();
                 note = if s.slots.list[index].package {
                     s.on_card(|slots, ui, _| slots.install(&Chip, ui, index))
                 } else {
@@ -495,6 +507,7 @@ fn main(lsb_mhz: u32) -> i32 {
                     sync_cpu();
                     hal_reset();
                 }
+                panel::start(board == 2);
                 // It may have saved, so the list is read again. It's safe to try the load again from here.
                 here = s.find_here();
             }

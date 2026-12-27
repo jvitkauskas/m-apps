@@ -14,6 +14,11 @@ These parts are MPL-2.0 too. Their source is in m-apps at the address above.
     Copyright (C) 2026 Henri David (hdavid), Optimist
     Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
     Copyright (C) 2026 Charles Vestal
+- The keys (kit/keys.rs), the buttons' lights (kit/panel.rs) and the timer's tick
+  (kit/tick.rs), from felucca-bsp:
+    Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+    Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+    Copyright (C) 2026 Charles Vestal
 - Joining a network (apps/wifi/net.rs), after fm1-base's device/wifi_own.c,
   Copyright (C) 2026 Henri David (hdavid), Optimist.
 

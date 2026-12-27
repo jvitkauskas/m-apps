@@ -5,7 +5,8 @@ Most of it is MIT, Copyright (c) 2026 Julius Vitkauskas (LICENSE in the source).
 
 These parts are MPL-2.0. Their source is in m-apps at the address above. The MPL-2.0 is at
 https://mozilla.org/MPL/2.0/ and in the source as LICENSES/MPL-2.0.txt.
-- The keys (kit/keys.rs), from felucca-bsp's key tables
+- The keys (kit/keys.rs), the buttons' lights (kit/panel.rs) and the timer's tick
+  (kit/tick.rs), from felucca-bsp
   (https://github.com/hugelton/felucca-bsp):
     Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments, and Charles Vestal
     Copyright (C) 2026 Kerem Kilic (Ellic Studio)

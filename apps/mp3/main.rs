@@ -15,13 +15,13 @@ mod spectrum;
 mod ui;
 
 use kit::audio::{self, Audio, HALF_FRAMES, RATE_DEN, RATE_NUM};
-use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT, board_init, board_keys, board_restore};
+use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT, board_init, board_restore};
 use kit::canvas::{Hooks, Plain};
 use kit::fat::{Entry, Named, Volume};
 use kit::hw::Reg;
 use kit::pixel::{self, Pixel};
 use kit::platform::hal_delay_us;
-use kit::{Aligned, Global, app, card, display, log, pot};
+use kit::{Aligned, Global, app, card, display, log, panel, pot};
 use minimp3::{FrameInfo, MAX_SAMPLES_PER_FRAME, Mp3Dec, mp3dec_decode_frame, mp3dec_init};
 use ui::{Model, NAME_BYTES, Names, PAUSED, PLAYING, STOPPED, Ui};
 
@@ -305,6 +305,13 @@ impl Player {
         self.sound.pump(self.model.mode == PLAYING);
     }
 
+    /// What does something glows, and PLAY is lit while a track plays. REC goes back from anywhere.
+    fn lights(&self) {
+        let moves = if self.count() != 0 { KEY_PREV | KEY_NEXT } else { 0 };
+        let lit = if self.model.mode == PLAYING { KEY_SELECT } else { 0 };
+        panel::light_keys(lit, KEY_SELECT | KEY_RECOVERY | moves);
+    }
+
     fn ui_now(&mut self) {
         let now = self.clock.now_ms();
         let ms = now.wrapping_sub(self.ui_last_ms);
@@ -348,7 +355,7 @@ impl Player {
     }
 
     fn keys_reset(&mut self) {
-        self.keys.held = board_keys();
+        self.keys.held = panel::board_keys();
         self.keys.long_press = true; // a key held from before doesn't count
     }
 
@@ -356,7 +363,7 @@ impl Player {
         const KEY: [u32; 2] = [KEY_PREV, KEY_NEXT];
         const MOVE: [u32; 2] = [EV_PREV, EV_NEXT];
         const SEEK: [u32; 2] = [EV_REWIND, EV_FORWARD];
-        let now = board_keys();
+        let now = panel::board_keys();
         let keys = &mut self.keys;
         let (pressed, released) = (now & !keys.held, keys.held & !now);
         let mut ev = 0;
@@ -384,6 +391,7 @@ impl Player {
         }
         keys.held = now;
         self.model.keys = now;
+        self.lights();
         ev
     }
 
@@ -735,6 +743,7 @@ fn main(lsb_mhz: u32) -> i32 {
         return 1;
     }
     board_init(board == 2);
+    panel::start(board == 2);
     if board == 1 {
         pot::start();
     }
@@ -817,6 +826,7 @@ fn main(lsb_mhz: u32) -> i32 {
     card::open(lsb_mhz);
     card::finish();
     card::close();
+    panel::stop();
     board_restore();
     0
 }

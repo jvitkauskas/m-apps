@@ -8,7 +8,7 @@
 //! Adapted from fm1-radio's password page (app/app.c: pw_char, pw_layer, pw_key, ui_piano), drawn with the kit's
 //! canvas, and with symbols a file name may have.
 use crate::canvas::{BLUE, Canvas, Face, INK, LINE, N, WHITE, text_w};
-use crate::{Global, keys};
+use crate::{Global, keys, panel};
 
 pub const LOWER: u32 = 0;
 pub const UPPER: u32 = 1;
@@ -58,6 +58,18 @@ pub fn layer(buttons: u32) -> u32 {
     } else {
         LOWER
     }
+}
+
+/// The keys and buttons that type something now, for the lights: OCT- and OCT+ choose the layer.
+pub fn typing(layer: u32) -> u64 {
+    let types = (0..keys::PIANO).filter(|&k| char_for(k, layer) != NOTHING);
+    types.fold(panel::OCT_DOWN | panel::OCT_UP, |set, k| set | panel::low_piano() << k)
+}
+
+/// Lights for typing: what types something glows, what's held is lit, and `also` glows.
+pub fn lights(layer: u32, also: u64) {
+    let typing = typing(layer);
+    panel::lights(panel::held() & typing, typing | also);
 }
 
 /// Applies the piano keys pressed to text, which ends in a zero, and has room for `most` characters and the zero.
