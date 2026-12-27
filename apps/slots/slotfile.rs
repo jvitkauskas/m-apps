@@ -335,6 +335,14 @@ fn parse_package(raw: &[u8; PACKAGE_READ], file_size: u32, board: u32, slot: &mu
     true
 }
 
+/// Structural package/model validation for the custom importer. Region CRCs and
+/// firmware bootability remain checked again by the installer before any flash write.
+pub fn inspect_package(volume:&mut Volume,file:&Entry,board:u32)->Option<Slot> {
+    let mut raw=[0u8;PACKAGE_READ];let mut slot=Slot::EMPTY;
+    if file.size < PACKAGE_READ as u32 || !volume.read(file,0,&mut raw) || !parse_package(&raw,file.size,board,&mut slot){return None;}
+    Some(slot)
+}
+
 fn is_stored(stored: &[u8; 32], address: u32) -> bool {
     let n = (address / SECTOR) as usize;
     stored[n / 8] >> (n % 8) & 1 != 0
@@ -716,6 +724,20 @@ impl Slots {
             return self.show_files(first, last);
         };
         self.refresh()
+    }
+
+    /// Select a requested package across the paged file list, without matching a
+    /// same-alias saved slot. Used by the M-Deck handoff after remounting.
+    pub fn find_package(&mut self, id: &[u8;8]) -> Result<Option<usize>,Error> {
+        let mut first=0;
+        while first<self.files_total {
+            self.show_files(first,first)?;
+            if let Some(i)=self.list[..self.count].iter().position(|slot|slot.package && &slot.id==id) {return Ok(Some(i));}
+            let next=self.files_first+self.count-self.slot_count();
+            if next<=first {return Err("FIRMWARE WINDOW DID NOT ADVANCE");}
+            first=next;
+        }
+        Ok(None)
     }
 
     /// A firmware file found by its id, the window moved to it: its index in the list.

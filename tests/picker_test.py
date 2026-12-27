@@ -273,8 +273,8 @@ with tempfile.TemporaryDirectory() as folder:
     assert run(image, fail=0)[0].startswith('list CARD READ ERROR')
     assert run(image, 'BAD', fail=RESERVED)[-1] == 'load CARD READ ERROR'
     # The launcher's list (apps/picker/catalog.rs): a folder each, with BOOT.APP, by the name shown.
-    def catalog(image):
-        lines = run(image, '@catalog')
+    def catalog(image, board=2):
+        lines = run(image, '@catalog', board=board)
         return lines[0], [line[4:].split('|') for line in lines[1:] if line.startswith('app ')]
 
     card, apps = standard()
@@ -299,6 +299,16 @@ with tempfile.TemporaryDirectory() as folder:
         ['MP3     ', str(len(kit_app(b'm'*300))), '500', 'MP3 Player', 'Plays the MP3 files on the card', '', '1c30070'],
         ['ZED     ', str(len(kit_app())), '0', 'zed', '', '2.0', '1c30070'],
     ], listed
+
+    # One starter card can include FM-1-only M-Deck without an unusable SMK-37 tile.
+    mixed, folders = standard()
+    for name, model in [('FWHUB',1),('SMKONLY',2),('ANY',0)]:
+        app_folder=mixed.make_folder(folders,name)
+        mixed.write_file(app_folder,'BOOT','APP',app(b'x'*100,board=model))
+    image=mixed.build(mbr=False)
+    assert [a[0].strip() for a in catalog(image,1)[1]]==['ANY','FWHUB']
+    assert [a[0].strip() for a in catalog(image,2)[1]]==['ANY','SMKONLY']
+    assert len(catalog(image,0)[1])==3
 
     # META.TXT: long values cut, characters the screen hasn't got as one ?, empty values and odd lines ignored, at most
     # 512 bytes read. A second entry outside the app, or a header that isn't the kit's, isn't used.

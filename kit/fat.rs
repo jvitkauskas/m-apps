@@ -1146,6 +1146,16 @@ impl Volume {
     }
 
     pub fn remove(&mut self, directory: u32, name: &[u8; 11]) -> Result<()> {
+        self.remove_entry(directory, name, true)
+    }
+
+    /// Detaches a staging file without freeing its chain, before publishing that chain under its final name.
+    /// A power loss between detach and publish can leak clusters (fsck reclaims them), never a partial final file.
+    pub fn unlink_alias(&mut self, directory: u32, name: &[u8; 11]) -> Result<()> {
+        self.remove_entry(directory, name, false)
+    }
+
+    fn remove_entry(&mut self, directory: u32, name: &[u8; 11], free: bool) -> Result<()> {
         let (found, w) = self.walk_for(directory, &mut FindFile(name))?;
         let found = found.ok_or(BAD_FOLDER)?;
         let sum = short_sum(&self.block.0[w.at..]);
@@ -1163,7 +1173,7 @@ impl Volume {
                 self.write_block(w.previous)?;
             }
         }
-        self.release(found.start)
+        if free { self.release(found.start) } else { Ok(()) }
     }
 
     /// A cluster for a new folder in `parent`, with nothing in it but . and .., which no folder names yet.

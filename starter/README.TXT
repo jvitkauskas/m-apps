@@ -2,7 +2,7 @@ m-apps: a first SD card for the M-VAVE FM-1 and SMK-37
 =======================================================
 
 Programs that run from the SD card, without changing the firmware on the unit.
-The same files work on an FM-1 and on an SMK-37.
+Use this card on either unit; apps built for the other board are hidden.
 
 You need
 - A unit with an m-card board (https://jvitkauskas.github.io/m-apps/card/),
@@ -24,6 +24,11 @@ m-bootloader's menu, SD CARD is at the top: choose it, and the launcher shows
 the apps.
 
 The apps
+- M-Deck (FM-1 only): browse firmware over WiFi, keep favourites and versions
+  offline, download updates, and import custom .fwsc files from SD or a local
+  browser. Install firmware opens Slots confirmation; saved versions can be
+  deleted by holding physical PLAY for two seconds. WiFi uses WIFI.TXT.
+  Development build: full workflow still needs hardware validation.
 - Card Share lets a computer open the card over WiFi. Choose a network in
   the WiFi app, start Card Share and connect as a guest at the address
   shown on the screen. Press REC to stop sharing.

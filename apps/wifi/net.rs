@@ -549,10 +549,11 @@ impl Radio {
     }
 
     /// None, or what failed.
-    fn join_found(&mut self, want: &[u8]) -> Option<&'static str> {
+    fn join_found(&mut self, want: &[u8], cancel: &mut dyn FnMut()->bool) -> Option<&'static str> {
         let mut why = "It didn't answer";
         self.s.count = NO_COUNT;
         for attempt in 1..=ATTEMPTS {
+            if cancel() { return Some("CANCELLED"); }
             let s = &mut *self.s;
             wifi_sta::set_mac_regs(&s.mac, &s.found.bssid, u32::from(s.found.channel));
             s.sta = Sta::new(s.mac, Some(rand_bytes));
@@ -582,6 +583,7 @@ impl Radio {
                 && self.s.sta.state != Station::Failed
                 && self.s.now_ms().wrapping_sub(t0) < HANDSHAKE_MS
             {
+                if cancel() { return Some("CANCELLED"); }
                 self.receive(24, &mut on_join_rx);
                 app::feed();
             }
@@ -600,7 +602,12 @@ impl Radio {
     /// Joins and asks DHCP for an address: None, or why not, in words. status is told each step as it starts, and r
     /// says how far it got. Whether it's open or WPA2 is what the network says when heard; pass is ignored for an open
     /// one.
-    pub fn join(&mut self, ssid: &[u8], pass: &[u8], mut status: impl FnMut(u8), r: &mut Joined) -> Option<&'static str> {
+    pub fn join(&mut self, ssid: &[u8], pass: &[u8], status: impl FnMut(u8), r: &mut Joined) -> Option<&'static str> {
+        self.join_cancellable(ssid, pass, status, r, &mut || false)
+    }
+
+    /// As join(), with an app's cancellation request checked during scan, key derivation and DHCP.
+    pub fn join_cancellable(&mut self, ssid: &[u8], pass: &[u8], mut status: impl FnMut(u8), r: &mut Joined, cancel: &mut dyn FnMut()->bool) -> Option<&'static str> {
         *r = Joined::default();
         let mut at = |r: &mut Joined, step: u8| {
             r.step = step;
@@ -618,6 +625,7 @@ impl Radio {
         let mut pass_n = 0;
         while pass_n < FIND_PASSES && self.s.found.rssi == -128 {
             for ch in 1..=13 {
+                if cancel() { return Some("CANCELLED"); }
                 wifi::set_channel(ch);
                 self.probe(ssid);
                 self.listen(ch, &mut |s, _, m, rssi| on_find(s, ssid, m, rssi));
@@ -648,13 +656,14 @@ impl Radio {
             let s = &mut *self.s;
             s.job.begin(pass, ssid);
             while !s.job.step(256, &mut s.pmk) {
+                if cancel() { return Some("CANCELLED"); }
                 app::feed();
             }
             log!("key made in ", self.s.now_ms().wrapping_sub(t0), " ms");
         }
         at(r, STEP_JOINING);
         wifi_sta::clear_hw_keys();
-        if let Some(why) = self.join_found(ssid) {
+        if let Some(why) = self.join_found(ssid, cancel) {
             return Some(why);
         }
         self.s.joined = true;
@@ -673,6 +682,7 @@ impl Radio {
         let t0 = self.s.now_ms();
         let (mut offered, mut away) = (false, false);
         while self.s.ip.ip == 0 {
+            if cancel() { return Some("CANCELLED"); }
             self.receive(8, &mut |s, tx, f, _| {
                 away |= sent_away(s, f);
                 on_data(s, tx, f);
@@ -702,6 +712,53 @@ impl Radio {
         (r.ip, r.gateway, r.dns, r.ms, r.step) = (ip.ip, ip.gw, ip.dns, ms, STEPS);
         log!("address ", Hex(ip.ip, 8), " gateway ", Hex(ip.gw, 8), " dns ", Hex(ip.dns, 8), ", ", ms, " ms");
         None
+    }
+
+    // ---- for an IP stack of an app's own (apps/sloppy: smoltcp, TCP), in place of wifi_ip's UDP, after join() ----
+
+    /// The next frame received, if any: true if one came. A data frame's EAPOL message (a new group key) is answered
+    /// here, as on_data does; any other frame goes to f as its 802.11 frame. Added by m-apps' sloppy fork.
+    #[allow(dead_code)]
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
+    pub fn next_frame(&mut self, f: &mut dyn FnMut(&[u8])) -> bool {
+        let mut got = false;
+        self.receive(1, &mut |s, tx, fr, _| {
+            got = true;
+            let len = fr.len();
+            if len >= 32 && fr[0] & 0x0C == 0x08 {
+                let header = if fr[0] & 0x80 != 0 { 26 } else { 24 };
+                if len >= header + 8 && fr[header + 6] == 0x88 && fr[header + 7] == 0x8E {
+                    let mut tx_len = 0;
+                    if s.sta.rx_frame(fr, frame_out(tx), &mut tx_len) == 1 {
+                        send(&mut s.count, tx, tx_len);
+                    }
+                    return;
+                }
+            }
+            f(fr);
+        });
+        got
+    }
+
+    /// Sends the 802.11 frame build writes into the radio's buffer (its length returned; 0 sends nothing), with the
+    /// receiver's ACK awaited and retried by the MAC. Added by m-apps' sloppy fork.
+    #[allow(dead_code)]
+    pub fn send_frame(&mut self, build: impl FnOnce(&mut [u8]) -> u32) {
+        self.send(|_, b| build(b));
+    }
+
+    /// After join(): our address, the access point's, whether the MAC encrypts what we send, and DHCP's lease in host
+    /// order: [address, netmask, gateway, DNS server]. Added by m-apps' sloppy fork.
+    #[allow(dead_code)]
+    pub fn lease(&self) -> ([u8; 6], [u8; 6], bool, [u32; 4]) {
+        let ip = &self.s.ip;
+        (ip.mac, ip.bssid, ip.protect, [ip.ip, ip.netmask, ip.gw, ip.dns])
+    }
+
+    /// The radio's clock (TIMER4), in microseconds. Added by m-apps' sloppy fork.
+    #[allow(dead_code)]
+    pub fn now_us(&mut self) -> i64 {
+        self.s.now_us()
     }
 
     /// Leaves the network joined, if any.

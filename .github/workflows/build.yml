@@ -52,6 +52,8 @@ jobs:
         run: make -j2
       - name: Tests
         run: make test
+      - name: M-Deck TLS certificate rejection
+        run: python3 tests/fwhub_tls_test.py
       - name: The system's clang with libFuzzer and lld (the clang first on PATH is the pi32v2 toolchain's)
         shell: bash
         run: |
@@ -65,6 +67,8 @@ jobs:
         run: make fuzz FUZZ_SECONDS=15 FUZZ_CC=/usr/bin/clang FUZZ_REQUIRE=1
       - name: The release's tars
         run: make release
+      - name: M-Deck in the mixed-board starter card
+        run: python3 tests/fwhub_starter_test.py build/release/m-apps-sd-card.zip
       - uses: actions/upload-artifact@v4
         with:
           name: m-apps-${{ github.sha }}

@@ -75,6 +75,15 @@ pub fn load(volume: &mut Volume, file: &Entry, to: &mut [u8], kind: &Kind, board
     Ok(())
 }
 
+/// Whether a recognized app trailer selects another board. Keep malformed and
+/// unreadable files visible so load() can report its existing detailed errors.
+pub fn app_for_board(volume: &mut Volume, file: &Entry, board: u32) -> bool {
+    if board != 1 && board != 2 || file.size < SMALLEST || file.size > APP.largest { return true; }
+    let mut trailer=[0u8;8];
+    if !volume.read(file,file.size-TRAILER,&mut trailer) || trailer[..4]!=APP.magic || trailer[7]!=FORMAT { return true; }
+    match trailer[6] {1|2=>u32::from(trailer[6])==board,_=>true}
+}
+
 /// Where the launcher calls the app with its folder: the kit's header (kit/start.S), if the file has one and the
 /// address is inside the app as loaded at APP_ADDRESS, and otherwise 0.
 pub fn launched_entry(volume: &mut Volume, file: &Entry) -> u32 {

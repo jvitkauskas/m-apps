@@ -21,9 +21,11 @@ pub mod card;
 #[path = "card_sim.rs"]
 pub mod card;
 pub mod fat;
+pub mod fwrequest;
 pub mod font;
 mod font_data;
 pub mod keys;
+pub mod encoders;
 pub mod load;
 pub mod log;
 pub mod mem;

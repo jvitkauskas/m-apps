@@ -157,9 +157,9 @@ Each app has a folder of its own in `/MBOOT/APPS`, as the Homebrew Channel has t
 /MBOOT/APPS/MP3/...            the app's own files
 ```
 
-`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi, share and sampler. Copy it to the card's root.
+`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi, share and sampler. Copy it to the card's root; FM-1 cards also include M-Deck.
 
-**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, MP3 Player, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
+**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, MP3 Player, Slots, Unbricker, USB Disk and WiFi for both units (`build/any`), plus FM-1-only M-Deck (`build/fm1`), which is hidden on SMK-37. A sample `/WIFI.TXT` and setup `README.TXT` come from `starter/`. Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
 
 `META.TXT` is plain text, lines of `key=value`, and every line is optional:
 
@@ -225,6 +225,14 @@ A test of the chip's JPEG decoder (`JL_JPG` at `0x41900`): it decodes five pictu
 - **The pictures** are drawn by `apps/jpeg/images.py`, which writes `images.rs`. With a second argument it also saves the JPEGs, to compare a decode with on a computer: a build with `jpeg_CFG='--cfg jpeg_dump="n"'` leaves picture n's planes in RAM. For 4:4:4 they came within 3 levels of Pillow's.
 
 It's a test for now, not on the card.
+
+### M-Deck (fwhub, FM-1 only)
+
+An offline firmware collection on m-card: browse/search The Firmware Hub over direct WiFi, save favourites and multiple versions, download updates, import custom `.fwsc` files from SD or a local browser, and delete selected saved versions with a physical hold. **Install firmware** hands the chosen package to Slots for its validation, backup and PLAY confirmation. No companion program or relay is required.
+
+It is included in the starter card as `/MBOOT/APPS/FWHUB`; the launcher hides this FM-1-only app on the SMK-37. It uses the existing WiFi app's `WIFI.TXT`. Algorithm scrolls and Preset selects/backs out; search shows a piano-key letter guide. See [setup, controls and limits](docs/FIRMWARE-BROWSER.md) and the [development validation record](docs/FIRMWARE-BROWSER-VALIDATION.md). The full workflow still needs FM-1 hardware validation before this draft is ready to merge.
+
+The build vendors smoltcp (0BSD and dependency licences) and BearSSL (MIT), so it needs no network to fetch crates. Its NOTICE.TXT carries those licences and the existing WiFi/key component notices. The app stays polled, uses permitted lower RAM for an explicitly initialized favourites cache, and does not link firmware flash-writing routines.
 
 ### slots
 

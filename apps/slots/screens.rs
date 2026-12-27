@@ -348,7 +348,7 @@ pub fn screen_slot(
     selected: usize,
     held_percent: u32,
 ) {
-    header(canvas, if slot.package { b"Firmware file" } else { b"Slot" }, b"");
+    header(canvas, if slot.package && actions.len() == 2 { b"Install firmware" } else if slot.package { b"Firmware file" } else { b"Slot" }, b"");
     canvas.card(12, 40, N_I - 24, 64, 14, false);
     letter_icon(canvas, 24, 52, slot.name(), if slot.sound { name_colour(slot.name()) } else { GREY });
     let mut room = [0u8; 64];

@@ -1,0 +1,16 @@
+M-Deck, based on m-apps v0.3 (Julius Vitkauskas), MIT.
+Source: @SOURCE@
+WiFi components from fm1-base/Optimist and felucca-bsp retain their MPL-2.0,
+Apache-2.0 and dual-license notices. See apps/wifi/bsp/README.md in source.
+DNS/TCP/HTTP and SHA-256 adapted from SloppyLoops fm1-appstore (MIT).
+smoltcp 0.14.0 (0BSD) and dependencies retain their notices in deps/vendor.
+BearSSL 0.6 by Thomas Pornin (MIT), third_party/bearssl-0.6/LICENSE.txt.
+Public CA certificates from Mozilla's CA collection via curl.se, fetched 2026-12-15.
+Firmware list: The Firmware Hub - https://thefirmwarehub.com
+Compilation CC BY 4.0; normalized for FM-1, indexed and cached on SD.
+Descriptions belong to their makers. Each entry identifies its maker and source.
+
+Encoder decoder adapted from felucca-bsp by Leo Kuroshita / Huegelton Instruments, MPL-2.0.
+UI palette inspired by The Firmware Hub; original pixel graphics, no maker artwork bundled.
+
+Piano typing and matrix keys use the m-apps kit components by Charles Vestal, MPL-2.0.

@@ -63,7 +63,7 @@ fn compare(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
 
 /// The apps in `folder` (/MBOOT/APPS, on a mounted card), by name as shown, ignoring case. `more` says whether there
 /// were more folders than MOST.
-pub fn read(volume: &mut Volume, folder: u32, c: &mut Catalog, more: &mut bool) -> Result<(), Error> {
+pub fn read(volume: &mut Volume, folder: u32, c: &mut Catalog, more: &mut bool, board: u32) -> Result<(), Error> {
     c.count = 0;
     // A folder without BOOT.APP isn't an app's.
     let n;
@@ -71,6 +71,7 @@ pub fn read(volume: &mut Volume, folder: u32, c: &mut Catalog, more: &mut bool) 
     for i in 0..n {
         let start = c.folders[i].start;
         let Ok(Some(file)) = volume.find(start, b"BOOT    APP") else { continue };
+        if !load::app_for_board(volume,&file,board) {continue;}
         let a = &mut c.apps[c.count];
         *a = App::empty();
         a.file = file;

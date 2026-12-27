@@ -296,7 +296,16 @@ def files_seeds(folder):
             (folder/f'{card.name}-{i}').write_bytes(data+acts)
 
 # name: its seeds, and the longest input (16 KiB if not given)
+def fwhub_seeds(folder):
+    (folder/'entry.json').write_bytes(b'\x01{"id":"test","name":"Test","devices":["m-vave-fm-1"]}')
+    (folder/'nested.json').write_bytes(b'\x00{"unknown":[true,null,12.5,{"nested":"\\ud83c\\udfb9"}]}')
+    (folder/'chunked.http').write_bytes(b'\x02HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n')
+    (folder/'redirect.http').write_bytes(b'\x02HTTP/1.1 302 Found\r\nLocation: https://github.com/maker/project\r\n\r\n')
+    (folder/'time').write_bytes(b'\x03'+bytes(48))
+    (folder/'record').write_bytes(b'\x04'+bytes(1536))
+
 FUZZERS = {
+    'fwhub': (fwhub_seeds,),
     'jpeg': (jpeg_seeds,),
     'wifi_list': (wifi_seeds,),
     'frames': (frames_seeds,),

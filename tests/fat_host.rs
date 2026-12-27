@@ -48,6 +48,7 @@ fn main() {
         FAIL_SECTOR.store(n.unwrap_or(0), Ordering::Relaxed);
     }
     let sectors = SECTORS.load(Ordering::Relaxed);
+    let board=args[2].parse().unwrap_or(2);
     card::attach(image);
     card::hooks(Some(read_hook), Some(write_hook));
     let mut volume = Box::new(Volume::new());
@@ -73,7 +74,7 @@ fn main() {
         let mut c = Box::new(catalog::Catalog::new());
         let mut more = false;
         if error.is_none() {
-            error = catalog::read(v, folder, &mut c, &mut more).err();
+            error = catalog::read(v, folder, &mut c, &mut more, board).err();
         }
         let shown = if error.is_some() { 0 } else { c.count };
         println!("catalog {} {} {}", error.unwrap_or("ok"), shown, u32::from(more));

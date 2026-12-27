@@ -22,6 +22,8 @@ MB := m-bootloader
 APPS := hello crashtest hangtest panictest filetest usbdisk slots tone mp3 jpeg wifi share sampler
 # Built once more as universal apps, in build/any.
 UNIVERSAL_APPS := hello usbdisk slots mp3 wifi share sampler
+# Apps included only for their supported board.
+FM1_APPS := fwhub
 # Rust's optimisation level: z, the smallest, with -inline-minsize-hint-threshold (pi32v2-llvm 23.1.6-2), as
 # m-bootloader has it. An app can have its own: <name>_OPT := 2.
 RUST_OPT ?= z
@@ -176,7 +178,7 @@ build/$(2)/$(1).app: build/$(2)/$(1).elf $(MB)/tools/stage2.py
 	$(OBJCOPY) -O binary -j .text $$< build/$(2)/$(1).raw
 	python3 $(MB)/tools/stage2.py --app $(2) build/$(2)/$(1).raw $$@
 endef
-$(foreach a,$(APPS) menu picker,$(eval $(call APP_template,$(a),fm1)))
+$(foreach a,$(APPS) $(FM1_APPS) menu picker,$(eval $(call APP_template,$(a),fm1)))
 $(foreach a,$(APPS) menu picker,$(eval $(call APP_template,$(a),smk37)))
 $(foreach a,$(UNIVERSAL_APPS) menu picker,$(eval $(call APP_template,$(a),any)))
 
@@ -214,22 +216,29 @@ notice = sed 's|@SOURCE@|$(SOURCE)|' apps/$(1)/NOTICE.TXT > $(2); for l in $($(1
 
 # make card BOARD=smk37: build/smk37/card/MBOOT, the launcher and these apps in their folders, to copy to a card.
 CARD_APPS := hello usbdisk slots tone mp3 unbrick wifi share sampler
-card: build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN $(foreach a,$(CARD_APPS),build/$(BOARD)/$(a).app)
+CARD_APPS_fm1 := $(FM1_APPS)
+card: build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN $(foreach a,$(CARD_APPS) $(CARD_APPS_$(BOARD)),build/$(BOARD)/$(a).app)
 	rm -rf build/$(BOARD)/card
 	mkdir -p build/$(BOARD)/card/MBOOT/APPS
 	cp build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN build/$(BOARD)/card/MBOOT/
 	$(call notice,picker,build/$(BOARD)/card/MBOOT/NOTICE.TXT)
-	$(foreach a,$(CARD_APPS),d=build/$(BOARD)/card/MBOOT/APPS/$$(echo $(a) | tr a-z A-Z); mkdir -p $$d; \
+	$(foreach a,$(CARD_APPS) $(CARD_APPS_$(BOARD)),d=build/$(BOARD)/card/MBOOT/APPS/$$(echo $(a) | tr a-z A-Z); mkdir -p $$d; \
 		cp build/$(BOARD)/$(a).app $$d/BOOT.APP; cp apps/$(a)/META.TXT $$d/; \
 		if [ -f apps/$(a)/ICON.QOI ]; then cp apps/$(a)/ICON.QOI $$d/; fi; \
 		if [ -f apps/$(a)/NOTICE.TXT ]; then $(call notice,$(a),$$d/NOTICE.TXT); fi;)
 
 # make starter: build/release/m-apps-sd-card.zip, a first card for someone new to m-apps, for either unit: the
-# launcher and STARTER_APPS, all one build for both (build/any), with starter/README.TXT and a sample /WIFI.TXT
+# launcher and common STARTER_APPS from build/any, plus FM-1-only apps from build/fm1. The launcher filters by board.
+# With starter/README.TXT and a sample /WIFI.TXT
 # (starter/WIFI.TXT), to unpack onto a FAT32 card's root. Made the same way each time (tools/card_zip.py).
-STARTER_APPS := mp3 slots unbrick usbdisk wifi share
+STARTER_APPS := mp3 slots unbrick usbdisk wifi share fwhub
 starter:
-	$(MAKE) card BOARD=any CARD_APPS="$(STARTER_APPS)"
+	$(MAKE) card BOARD=any CARD_APPS="$(filter-out $(FM1_APPS),$(STARTER_APPS))"
+	$(MAKE) $(foreach a,$(filter $(FM1_APPS),$(STARTER_APPS)),build/fm1/$(a).app)
+	$(foreach a,$(filter $(FM1_APPS),$(STARTER_APPS)),d=build/any/card/MBOOT/APPS/$$(echo $(a) | tr a-z A-Z); mkdir -p $$d; \
+		cp build/fm1/$(a).app $$d/BOOT.APP; cp apps/$(a)/META.TXT $$d/; \
+		if [ -f apps/$(a)/ICON.QOI ]; then cp apps/$(a)/ICON.QOI $$d/; fi; \
+		$(call notice,$(a),$$d/NOTICE.TXT);)
 	cp starter/README.TXT starter/WIFI.TXT build/any/card/
 	mkdir -p build/release
 	python3 tools/card_zip.py build/release/m-apps-sd-card.zip build/any/card
@@ -243,7 +252,8 @@ release:
 	$(foreach b,$(BOARDS),$(MAKE) card BOARD=$(b) &&) true
 	mkdir -p build/release
 	set -e; for b in $(BOARDS); do \
-		for a in $(CARD_APPS); do \
+		board_apps="$(CARD_APPS)"; if [ "$$b" = fm1 ]; then board_apps="$$board_apps $(CARD_APPS_fm1)"; fi; \
+		for a in $$board_apps; do \
 			python3 tools/app_tar.py build/release/$$a-$$b.tar build/$$b/card/MBOOT/APPS/$$(echo $$a | tr a-z A-Z); \
 		done; \
 		rm -rf build/$$b/mboot; mkdir -p build/$$b/mboot; cp build/$$b/MENU.BIN build/$$b/LAUNCH.BIN build/$$b/card/MBOOT/NOTICE.TXT build/$$b/mboot/; \
