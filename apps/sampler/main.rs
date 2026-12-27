@@ -16,7 +16,6 @@ mod call;
 mod engine;
 mod fonts;
 mod look;
-mod panel;
 #[cfg(sampler_test)]
 mod selftest;
 mod store;
@@ -27,7 +26,7 @@ use kit::board::{board_init, board_restore};
 use kit::canvas::Hooks;
 use kit::fat::files::Fail;
 use kit::platform::{hal_delay_us, hal_reset};
-use kit::{Global, app, card, keys, log, pot, textentry};
+use kit::{Global, app, card, keys, log, panel, pot, textentry};
 use look::{Look, Model, State, Strip};
 use store::{LONGEST, Name, Store};
 use take::{Detail, Edit, FRAME, Overview, Playing, View};

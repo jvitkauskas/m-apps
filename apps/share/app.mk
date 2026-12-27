@@ -13,4 +13,6 @@ build/share-test.txt: FORCE
 	@echo '$(SHARE_TEST)' | cmp -s - $@ || echo '$(SHARE_TEST)' > $@
 share_CFG := $(if $(filter leave,$(SHARE_TEST)),--cfg share_leave)
 share_DEPS := build/share-test.txt
+# The tick that keeps the buttons lit (kit/panel.rs) runs on the exception stack.
+share_EXCEPTION_STACK := 0x800
 APP_TESTS += tests/share_look_test.py tests/share_smb_test.py tests/share_tcp_test.py tests/share_mdns_test.py tests/share_card_test.py

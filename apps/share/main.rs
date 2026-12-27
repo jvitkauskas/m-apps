@@ -52,12 +52,12 @@ mod tcp;
 use bsp::fm1_time;
 use core::mem::MaybeUninit;
 use cardfs::CardFs;
-use kit::board::{KEY_RECOVERY, board_init, board_keys, board_restore};
+use kit::board::{KEY_RECOVERY, board_init, board_restore};
 use kit::canvas::Hooks;
 use kit::fat::files::Files;
 use kit::hw::{Reg, bit, sync_cpu};
 use kit::platform::{hal_delay_us, hal_timer_clock};
-use kit::{Global, app, card, display, log};
+use kit::{Global, app, card, display, log, panel};
 use net::{Radio, Segments};
 
 use network::Joined;
@@ -369,14 +369,17 @@ fn run(lsb: u32) -> i32 {
                 break;
             }
             screen.show(State::Again);
+            panel::start(board == 2);
+            panel::light_keys(0, KEY_RECOVERY);
             for _ in 0..AGAIN_MS / 10 {
                 app::feed();
                 hal_delay_us(10_000);
-                if board_keys() & KEY_RECOVERY != 0 {
+                if panel::board_keys() & KEY_RECOVERY != 0 {
                     leave = true;
                     break;
                 }
             }
+            panel::stop();
             continue;
         }
         radio.take_tcp();
@@ -392,7 +395,10 @@ fn run(lsb: u32) -> i32 {
         let mut lost_before = losses(&tcp.st);
         tcp.ip = screen.model.ip;
         tcp.rand = Some(bsp::fm1_ble::rng32);
-        while board_keys() & KEY_RECOVERY != 0 {
+        // Off while it joins, when no key works and the radio is tuned. REC leaves from here on.
+        panel::start(board == 2);
+        panel::light_keys(0, KEY_RECOVERY);
+        while panel::board_keys() & KEY_RECOVERY != 0 {
             hal_delay_us(10_000); // (a press that opened this doesn't count as leaving)
         }
         card_on(lsb);
@@ -446,7 +452,7 @@ fn run(lsb: u32) -> i32 {
             let asked = LEAVE_ASKED.read();
             #[cfg(not(share_leave))]
             let asked = false;
-            if asked || board_keys() & KEY_RECOVERY != 0 {
+            if asked || panel::board_keys() & KEY_RECOVERY != 0 {
                 leave = true;
                 break;
             }
@@ -492,6 +498,7 @@ fn run(lsb: u32) -> i32 {
             screen.draw(ms.wrapping_sub(drawn));
             drawn = ms;
         }
+        panel::stop();
         tcp.reset_all(&mut radio.segments());
         smb::Fs::flush(fs);
         card::close();

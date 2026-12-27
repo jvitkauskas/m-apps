@@ -15,9 +15,6 @@ mod fonts;
 #[path = "../apps/sampler/look.rs"]
 #[allow(dead_code)]
 mod look;
-#[path = "../apps/sampler/panel.rs"]
-#[allow(dead_code)]
-mod panel;
 #[path = "../apps/sampler/store.rs"]
 #[allow(dead_code)]
 mod store;
@@ -27,6 +24,7 @@ mod take;
 
 use kit::audio::HALF_WORDS;
 use kit::canvas::{N, Piece};
+use kit::panel;
 use kit::usb_audio::check;
 use look::{Look, Model, State, Strip};
 use store::{Name, Store};
@@ -251,7 +249,20 @@ fn smk37() {
     let all = (0..=255u8).filter(|c| c & 15 < 8).map(at).filter(|&m| m != 0);
     let (count, sum) = all.fold((0, 0), |(n, s), m| (n + 1, s | m));
     assert_eq!((count, sum.count_ones()), (37, 37));
+    // kit::board's keys: < and > here, and OCT- and OCT+ on the FM-1.
+    use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT};
+    assert_eq!(panel::buttons(KEY_PREV | KEY_NEXT), panel::HOME | panel::SAVE);
     panel::board(false);
+    assert_eq!(panel::buttons(KEY_PREV | KEY_NEXT), panel::OCT_DOWN | panel::OCT_UP);
+    assert_eq!(panel::buttons(KEY_SELECT | KEY_RECOVERY), panel::PLAY | panel::REC);
+    assert_eq!(panel::buttons(0), 0);
+    use kit::{keys, textentry};
+    assert_eq!(panel::as_keys(panel::OCT_UP | panel::low_key()), (1, keys::NEXT | keys::OCT_UP));
+    assert_eq!(panel::as_keys(panel::high_key() | panel::PLAY), (1 << 26, keys::PLAY));
+    assert_eq!(panel::as_keys(panel::HOME | panel::SAVE), (0, 0));
+    // What types something in a layer, with OCT- and OCT+: 26 letters and delete.
+    assert_eq!(textentry::typing(textentry::LOWER), panel::PIANO_KEYS | panel::OCT_DOWN | panel::OCT_UP);
+    assert_eq!(textentry::typing(textentry::MORE).count_ones(), 17 + 1 + 2);
 }
 
 fn editing() {

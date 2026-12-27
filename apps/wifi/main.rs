@@ -35,10 +35,10 @@ use kit::board::{board_init, board_restore};
 use kit::canvas::{self, Canvas, DIM, GREEN, Plain, RED};
 use kit::fat::{ATTR_ARCHIVE, Volume};
 use kit::hw::{Reg, bit, sync_cpu};
-use kit::keys::{self, Keys, NEXT, OCT_DOWN, OCT_UP, PLAY, PREV, REC};
+use kit::keys::{Keys, NEXT, OCT_DOWN, OCT_UP, PLAY, PREV, REC};
 use kit::log::Hex;
 use kit::platform::{hal_delay_us, hal_timer_clock};
-use kit::{Global, app, card, display, log, textentry};
+use kit::{Global, app, card, display, log, panel, textentry};
 use net::Radio;
 use network::{Ap, Joined, OPEN, OTHER};
 use wifilist::{List, PASS_LEAST, PASS_MOST, SSID_MOST, TEXT_MOST, until_zero};
@@ -345,12 +345,18 @@ impl App {
         loop {
             hal_delay_us(POLL_US);
             app::feed();
-            keys::scan(&mut self.s.keys);
+            panel::scan(&mut self.s.keys);
             tick(self, POLL_US / 1000);
             if self.s.keys.piano_pressed != 0 || self.s.keys.buttons_pressed != 0 {
                 return;
             }
         }
+    }
+
+    /// The buttons that do something on a list or a network's page: those that move, REC, which goes back, and PLAY.
+    fn lights(&self, play: bool) {
+        let (prev, next) = panel::prev_next();
+        panel::lights(0, prev | next | panel::REC | if play { panel::PLAY } else { 0 });
     }
 
     fn wait_press(&mut self) {
@@ -386,6 +392,7 @@ impl App {
 
     /// Redraws while the layer keys change, which are held rather than pressed, and blinks the cursor.
     fn type_tick(&mut self, t: &mut Typing, ms: u32) {
+        textentry::lights(textentry::layer(self.s.keys.buttons), panel::PLAY | panel::REC);
         let layers = self.s.keys.buttons & (OCT_DOWN | OCT_UP);
         let was = t.blink_ms < BLINK_MS;
         t.blink_ms = (t.blink_ms + ms) % (2 * BLINK_MS);
@@ -427,14 +434,16 @@ impl App {
 
     // ---- testing ----
 
+    /// With the lights off: no key works meanwhile, and the radio is tuned.
     fn test(&mut self, ssid: &[u8], pass: &[u8], r: &mut Joined) -> Note {
-        test(&mut self.radio, self.canvas, ssid, pass, r)
+        panel::dark(|| test(&mut self.radio, self.canvas, ssid, pass, r))
     }
 
     /// A test's result, shown until PLAY or REC.
     fn show_result(&mut self, ssid: &[u8], why: Note, r: &Joined, bar_top: &[u8], bar_colour: u16, bar_keys: &[u8]) {
         screens::test(self.canvas, ssid, r.step, true, why.map(str::as_bytes), r, bar_top, bar_colour, bar_keys);
         self.send_all();
+        panel::lights(0, panel::PLAY | panel::REC);
         loop {
             self.wait_press();
             if self.pressed(PLAY | REC) {
@@ -497,9 +506,11 @@ impl App {
         screens::scanning(self.canvas, 0, 13);
         self.send_all();
         let canvas = &mut *self.canvas;
-        self.s.heard_count = self.radio.scan(&mut self.s.heard, |done, total| {
-            screens::scanning(canvas, done, total);
-            canvas.send(&mut Plain);
+        self.s.heard_count = panel::dark(|| {
+            self.radio.scan(&mut self.s.heard, |done, total| {
+                screens::scanning(canvas, done, total);
+                canvas.send(&mut Plain);
+            })
         });
     }
 
@@ -517,6 +528,7 @@ impl App {
             }
             screens::heard(self.canvas, &self.s.heard[..count], &self.s.list, self.s.board, selection);
             self.send_all();
+            self.lights(self.s.heard[..count].get(selection).is_none_or(|ap| ap.security != OTHER));
             self.wait_press();
             if self.pressed(REC) {
                 return None;
@@ -566,13 +578,14 @@ impl App {
     fn hold(&mut self, actions: &[u8], at: usize) -> bool {
         let mut shown = 0;
         let started = fm1_time::ticks();
+        panel::lights(panel::PLAY, 0);
         loop {
             let ms = fm1_time::ticks().wrapping_sub(started) / TICKS_PER_MS;
             if ms >= DELETE_HOLD_MS {
                 return true;
             }
             app::feed();
-            keys::scan(&mut self.s.keys);
+            panel::scan(&mut self.s.keys);
             if self.s.keys.buttons & PLAY == 0 {
                 return false;
             }
@@ -615,6 +628,7 @@ impl App {
             screens::network(self.canvas, &self.s.list, index, self.s.board, actions, at, 0, bytes(note), note_colour);
             self.send_all();
             note = None;
+            self.lights(true);
             self.wait_press();
             if self.pressed(REC) {
                 return None;
@@ -676,6 +690,7 @@ impl App {
 
     /// Everything as it was found, before returning: the radio off, the card, the board's pins, the clock.
     fn finish(&mut self) {
+        panel::stop();
         self.radio.off();
         if self.s.card_started {
             self.leave_card();
@@ -694,8 +709,7 @@ impl App {
             return;
         }
         // The key that started this, still held, doesn't count.
-        keys::scan(&mut self.s.keys);
-        keys::scan(&mut self.s.keys);
+        panel::scan(&mut self.s.keys);
         loop {
             let items = screens::list_items(&self.s.list);
             if selection >= items {
@@ -705,6 +719,7 @@ impl App {
             self.send_all();
             note = None;
             note_colour = DIM;
+            self.lights(true);
             self.wait_press();
             let back = self.pressed(REC);
             if self.pressed(PREV) {
@@ -756,7 +771,7 @@ fn main(lsb_mhz: u32) -> i32 {
     // TIMER4, which the delete's hold and the cursor's blink read, may not be running yet.
     fm1_time::init();
     board_init(s.board == 2);
-    keys::init(s.board == 2);
+    panel::start(s.board == 2);
     display::init(s.board);
     canvas.forget();
     let mut app = App { s, canvas, volume, radio };

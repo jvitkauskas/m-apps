@@ -2,19 +2,21 @@
 // Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Copyright (C) 2026 Charles Vestal
-//! The keys, the buttons, their lights and the knobs, a column at each tick, so that a turn is counted while the card is
-//! written or the screen drawn. The pins, the maps and the knobs' decoding are felucca-bsp's (boards/fm1/fm1_input.h,
+//! The keys, the buttons, their lights and the knobs, a column at each tick, so that a light is steady and a turn is
+//! counted while the card is written or the screen drawn. An app with a tick of its own calls Panel::tick() from it, as
+//! the sampler does. Any other calls start(), and has board_keys() and light_keys() in place of `crate::board`'s keys. The pins, the maps and the knobs' decoding are felucca-bsp's (boards/fm1/fm1_input.h,
 //! and boards/smk37/fm1_input.h of its pull request 30; MPL-2.0).
 //!
 //! The SMK-37 has no SEL, HOME or SAVE: FX, < and > stand in for them. Its keys have no lights. This hasn't run on one.
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
 #[cfg(target_arch = "pi32v2")]
-use kit::hw::{Reg, gpio};
+use crate::hw::{Reg, gpio};
 #[cfg(target_arch = "pi32v2")]
-use kit::keys::{FM_COLUMNS, SMK_ROWS};
-use kit::keys::{FM_MAP, PIANO, SMK_COLUMNS, SMK_KEYS};
+use crate::keys::{FM_COLUMNS, SMK_ROWS};
+use crate::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT};
+use crate::keys::{FM_MAP, PIANO, SMK_COLUMNS, SMK_KEYS};
 
-/// Buttons and piano keys, as bits: the ids of kit::keys::FM_MAP, for the SMK-37 too.
+/// Buttons and piano keys, as bits: the ids of crate::keys::FM_MAP, for the SMK-37 too.
 pub const OCT_DOWN: u64 = 1 << 0;
 pub const OCT_UP: u64 = 1 << 1;
 pub const SEL: u64 = 1 << 3;
@@ -51,6 +53,11 @@ pub fn low_key() -> u64 {
 
 pub fn high_key() -> u64 {
     if smk() { C6 } else { G5 }
+}
+
+/// F3, the first of the piano keys that `kit::keys` counts.
+pub const fn low_piano() -> u64 {
+    F3
 }
 
 /// The piano keys in a set, F3 the lowest bit.
@@ -160,7 +167,7 @@ static TURNS: [AtomicI32; KNOBS] = [const { AtomicI32::new(0) }; KNOBS];
 
 /// The buttons pressed since the last call.
 pub fn pressed() -> u64 {
-    kit::tick::alone(|| {
+    crate::tick::alone(|| {
         let p = PRESSED.get();
         PRESSED.set(0);
         p
@@ -169,15 +176,103 @@ pub fn pressed() -> u64 {
 
 /// The buttons down now.
 pub fn held() -> u64 {
-    kit::tick::alone(|| HELD.get())
+    crate::tick::alone(|| HELD.get())
 }
 
 /// Lights some buttons, and lets others glow: the ones that do something now.
 pub fn lights(lit: u64, glow: u64) {
-    kit::tick::alone(|| {
+    crate::tick::alone(|| {
         LIT.set(lit);
         GLOW.set(glow);
     });
+}
+
+/// Which button each of `kit::board`'s keys is.
+fn board_buttons() -> [(u32, u64); 4] {
+    let (prev, next) = prev_next();
+    [(KEY_PREV, prev), (KEY_NEXT, next), (KEY_SELECT, PLAY), (KEY_RECOVERY, REC)]
+}
+
+/// The buttons of a set of `kit::board`'s keys.
+pub fn buttons(keys: u32) -> u64 {
+    board_buttons().into_iter().filter(|&(key, _)| keys & key != 0).fold(0, |set, (_, button)| set | button)
+}
+
+/// As `kit::board::board_keys()`, which can't be called while the tick reads the keys.
+pub fn board_keys() -> u32 {
+    let held = held();
+    board_buttons().into_iter().filter(|&(_, button)| held & button != 0).fold(0, |keys, (key, _)| keys | key)
+}
+
+/// As `kit::keys::scan()`, which can't be called while the tick reads the keys.
+pub fn scan(k: &mut crate::keys::Keys) {
+    let (down, new) = (held(), pressed());
+    (k.piano, k.buttons) = as_keys(down);
+    (k.piano_pressed, k.buttons_pressed) = as_keys(new);
+}
+
+/// A set's piano keys and buttons, as `kit::keys::Keys` has them.
+pub fn as_keys(set: u64) -> (u32, u32) {
+    use crate::keys;
+    let (prev, next) = prev_next();
+    let named = [
+        (prev, keys::PREV), (next, keys::NEXT), (OCT_DOWN, keys::OCT_DOWN), (OCT_UP, keys::OCT_UP), (PLAY, keys::PLAY),
+        (REC, keys::REC),
+    ];
+    let buttons = named.into_iter().filter(|&(button, _)| set & button != 0).fold(0, |all, (_, key)| all | key);
+    (piano(set & PIANO_KEYS), buttons)
+}
+
+/// What moves through a list: OCT- and OCT+, or the SMK-37's < and >, which have the ids of HOME and SAVE.
+pub fn prev_next() -> (u64, u64) {
+    if smk() { (HOME, SAVE) } else { (OCT_DOWN, OCT_UP) }
+}
+
+/// As lights(), with `kit::board`'s keys.
+pub fn light_keys(lit: u32, glow: u32) {
+    lights(buttons(lit), buttons(glow));
+}
+
+/// Does something with the lights off and no interrupts, for what writes flash or tunes the radio. No key works
+/// meanwhile, and one held through it isn't a press after it.
+#[cfg(target_arch = "pi32v2")]
+pub fn dark<T>(f: impl FnOnce() -> T) -> T {
+    stop();
+    let r = f();
+    start(smk());
+    r
+}
+
+/// The panel of an app without a tick of its own.
+#[cfg(target_arch = "pi32v2")]
+static OWN: crate::Global<Panel> = crate::Global::new(Panel::new());
+
+/// The panel, with a tick for it alone. After board_init(). A key counts as held until it's seen open, so what opened
+/// the app isn't a press. It takes 12 ms, after which what's held is known. The app's app.mk gives the tick room: `<name>_EXCEPTION_STACK := 0x800`.
+#[cfg(target_arch = "pi32v2")]
+pub fn start(on_smk: bool) {
+    board(on_smk);
+    for (shared, v) in [(&LIT, 0), (&GLOW, 0), (&PRESSED, 0), (&HELD, u64::MAX)] {
+        shared.set(v);
+    }
+    // Safety: the tick isn't running.
+    let own = unsafe { OWN.get() };
+    *own = Panel::new();
+    own.start();
+    // As the sampler's, so that a glow is as bright everywhere.
+    crate::tick::start(10_000, || {
+        // Safety: only the tick has it, until it's stopped.
+        unsafe { OWN.get() }.tick()
+    });
+    crate::platform::hal_delay_us(12_000);
+}
+
+/// The lights off and the interrupts as they were. Before board_restore().
+#[cfg(target_arch = "pi32v2")]
+pub fn stop() {
+    crate::tick::stop();
+    // Safety: the tick has stopped.
+    unsafe { OWN.get() }.stop();
 }
 
 /// PLAY's green light, where there's no button: its column, and its row as in rows(). The one at its button is red.
@@ -223,28 +318,24 @@ pub fn smk_rows(a: u32, h: u32) -> u8 {
 
 /// Clicks since the last call, clockwise positive.
 pub fn turned(knob: usize) -> i32 {
-    kit::tick::alone(|| {
+    crate::tick::alone(|| {
         let n = TURNS[knob].load(Relaxed);
         TURNS[knob].store(0, Relaxed);
         n
     })
 }
 
-/// For the test build: a button pressed and a knob turned, as if by hand, and what the unit's own were.
-#[cfg(sampler_test)]
+/// For the sampler's test build: a button pressed and a knob turned, as if by hand, and what the unit's own were.
 static HARDWARE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
-#[cfg(sampler_test)]
 pub fn inject(button: u64) {
-    kit::tick::alone(|| PRESSED.set(PRESSED.get() | button));
+    crate::tick::alone(|| PRESSED.set(PRESSED.get() | button));
 }
 
-#[cfg(sampler_test)]
 pub fn turn(knob: usize, clicks: i32) {
-    kit::tick::alone(|| TURNS[knob].store(TURNS[knob].load(Relaxed) + clicks, Relaxed));
+    crate::tick::alone(|| TURNS[knob].store(TURNS[knob].load(Relaxed) + clicks, Relaxed));
 }
 
-#[cfg(sampler_test)]
 pub fn hardware() -> (u32, u32) {
     (HARDWARE[0].load(Relaxed), HARDWARE[1].load(Relaxed))
 }
@@ -261,7 +352,7 @@ impl Panel {
     pub fn start(&mut self) {
         if smk() {
             for (port, pin) in SMK_ROWS {
-                kit::platform::gpio_input(port, pin, true, false);
+                crate::platform::gpio_input(port, pin, true, false);
             }
             self.phy = PHY.read();
             PHY.write(COMMONS);
@@ -270,7 +361,7 @@ impl Panel {
             return;
         }
         for pin in [0, 5, 6, 7, 8] {
-            kit::platform::gpio_input(0, pin, true, false);
+            crate::platform::gpio_input(0, pin, true, false);
         }
         for (port, pin) in LINES {
             gpio(port, 0x18).set(1 << pin);
@@ -324,7 +415,7 @@ impl Panel {
             return self.smk_tick();
         }
         lines(0);
-        kit::platform::settle(8);
+        crate::platform::settle(8);
         let a = gpio(0, 4).read();
         lines(rows(LIT.get() | GLOW.get(), self.column));
         self.raw[self.column] = (!(a & 1 | a >> 4 & 0x1e) & 0x1f) as u8;
@@ -357,11 +448,8 @@ impl Panel {
                 *open = 0;
                 if self.held & m == 0 {
                     self.held |= m;
-                    #[cfg(sampler_test)]
-                    {
-                        HARDWARE[0].store(HARDWARE[0].load(Relaxed) + 1, Relaxed);
-                        HARDWARE[1].store(HARDWARE[1].load(Relaxed) | m as u32, Relaxed);
-                    }
+                    HARDWARE[0].store(HARDWARE[0].load(Relaxed) + 1, Relaxed);
+                    HARDWARE[1].store(HARDWARE[1].load(Relaxed) | m as u32, Relaxed);
                     PRESSED.set(PRESSED.get() | m);
                 }
             } else if self.held & m != 0 {

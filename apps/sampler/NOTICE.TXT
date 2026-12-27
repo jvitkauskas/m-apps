@@ -5,7 +5,7 @@ Most of it is MIT, Copyright (c) 2026 Julius Vitkauskas and Charles Vestal (LICE
 source).
 
 The sound output (kit/audio.rs), USB audio (kit/usb_audio.rs), the timer's tick (kit/tick.rs), the
-keys (kit/keys.rs) and the panel (apps/sampler/panel.rs) are MPL-2.0, adapted from felucca-bsp
+keys (kit/keys.rs) and the panel (kit/panel.rs) are MPL-2.0, adapted from felucca-bsp
 (https://github.com/hugelton/felucca-bsp):
   Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
   Copyright (C) 2026 Kerem Kilic (Ellic Studio)

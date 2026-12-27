@@ -5,11 +5,11 @@
 mod look;
 mod msc;
 
-use kit::board::{KEY_RECOVERY, board_init, board_keys, board_restore};
+use kit::board::{KEY_RECOVERY, board_init, board_restore};
 use kit::canvas::{Canvas, Hooks};
 use kit::hw::Reg;
 use kit::platform::hal_delay_us;
-use kit::{app, card, log};
+use kit::{app, card, log, panel};
 use look::{Look, Model, State};
 
 const TICK_US: u32 = 100;
@@ -152,8 +152,11 @@ fn main(lsb_mhz: u32) -> i32 {
     screen.model.card_mib = sectors / 2048;
     screen.model.state = State::Waiting;
     screen.look(&mut clock);
+    // REC leaves from here on.
+    panel::start(board == 2);
+    panel::light_keys(0, KEY_RECOVERY);
     // A press that opened this doesn't count as leaving.
-    while board_keys() & KEY_RECOVERY != 0 {
+    while panel::board_keys() & KEY_RECOVERY != 0 {
         hal_delay_us(10000);
     }
     card_on(lsb_mhz);
@@ -189,7 +192,7 @@ fn main(lsb_mhz: u32) -> i32 {
             screen.model.written_kib = stats.sectors_written / 2;
             measured = now;
         }
-        if board_keys() & KEY_RECOVERY != 0 {
+        if panel::board_keys() & KEY_RECOVERY != 0 {
             pressed = true;
             break;
         }
@@ -199,6 +202,7 @@ fn main(lsb_mhz: u32) -> i32 {
         }
         screen.look(&mut clock);
     }
+    panel::stop();
     // Let the host hear the end of its last command.
     for _ in 0..AFTER_EJECT_US / TICK_US {
         msc.poll();

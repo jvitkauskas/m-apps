@@ -3,11 +3,13 @@ This file was built from @SOURCE@
 
 Most of it is MIT, Copyright (c) 2026 Julius Vitkauskas (LICENSE in the source).
 
-The sound output (kit/audio.rs) is MPL-2.0, adapted from felucca-bsp
+The sound output (kit/audio.rs), the timer's tick (kit/tick.rs), the keys (kit/keys.rs) and the
+panel (kit/panel.rs) are MPL-2.0, adapted from felucca-bsp
 (https://github.com/hugelton/felucca-bsp):
   Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
   Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-Its source is in m-apps at the address above. The MPL-2.0 is at https://mozilla.org/MPL/2.0/
+  Copyright (C) 2026 Charles Vestal
+Their source is in m-apps at the address above. The MPL-2.0 is at https://mozilla.org/MPL/2.0/
 and in the source as LICENSES/MPL-2.0.txt.
 
 The VOL knob (kit/pot.rs) is MPL-2.0, taken from SloppyLoops

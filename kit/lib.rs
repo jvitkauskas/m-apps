@@ -27,6 +27,8 @@ pub mod keys;
 pub mod load;
 pub mod log;
 pub mod mem;
+#[cfg_attr(not(target_arch = "pi32v2"), allow(dead_code))] // on a computer the tick is left out
+pub mod panel;
 pub mod pixel;
 mod pixel_font;
 pub mod pot;

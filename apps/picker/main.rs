@@ -9,11 +9,11 @@ mod scene;
 
 use catalog::{App, Catalog, MOST};
 use kit::app::{AppLaunch, LAUNCH_FORMAT};
-use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT, board_init, board_keys, board_restore};
+use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT, board_init, board_restore};
 use kit::fat::{Error, Volume, until_zero};
 use kit::hw::{Reg, sync_cpu};
 use kit::load::{self, APP_ADDRESS};
-use kit::{Aligned, Global, app, card, log};
+use kit::{Aligned, Global, app, card, log, panel};
 use scene::{BAR_Y, ICON, ICON_BYTES, Layer, SIZE, Scene, TILES, Tile};
 
 const ICON_CACHE: usize = 32768;
@@ -329,7 +329,7 @@ impl Keys {
                 _ => 0,
             };
         }
-        let now = board_keys();
+        let now = panel::board_keys();
         let mut pressed = 0;
         if now == self.last_read {
             pressed = now & !self.held;
@@ -456,8 +456,11 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         screen.bar(st.selection, note.as_ref().map_or(b"", Line::get), scene::RED);
     }
     screen.draw(0, 0, SIZE, SIZE);
+    // What does something glows, and the rest is dark. REC goes back, and so does PLAY with nothing to start.
+    let moves = if error.is_none() { KEY_PREV | KEY_NEXT } else { 0 };
+    panel::light_keys(0, KEY_SELECT | KEY_RECOVERY | moves);
     let k = &mut st.keys;
-    k.held = board_keys();
+    k.held = panel::board_keys();
     k.last_read = k.held;
     loop {
         let frame = T4_CNT.read();
@@ -542,7 +545,10 @@ fn main(lsb_mhz: u32) -> i32 {
         }
         // Safety: no app is in the slot until the load below, after the work area's last use.
         let w = unsafe { work() };
-        let a = match choose(volume, w, &mut st, lsb_mhz) {
+        panel::start(st.board == 2);
+        let choice = choose(volume, w, &mut st, lsb_mhz);
+        panel::stop();
+        let a = match choice {
             Choice::App(a) => a,
             Choice::Back { card_ok } => {
                 if card_ok {
