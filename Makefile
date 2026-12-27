@@ -19,9 +19,9 @@ MB := m-bootloader
 # The apps are Rust: the kit (kit/lib.rs) is a library, the drivers are m-bootloader's crate (m-bootloader/rust), and
 # each app is a crate of its own (apps/<app>/main.rs). rustc writes bitcode, and the linker optimises each app as one
 # program with the kit, the drivers and `core`, as it did the C.
-APPS := hello crashtest hangtest panictest filetest usbdisk slots tone mp3 jpeg wifi share sampler files
+APPS := hello crashtest hangtest panictest filetest usbdisk slots tone mp3 jpeg wifi share sampler files radio
 # Built once more as universal apps, in build/any.
-UNIVERSAL_APPS := hello usbdisk slots mp3 wifi share sampler files
+UNIVERSAL_APPS := hello usbdisk slots mp3 wifi share sampler files radio
 # Rust's optimisation level: z, the smallest, with -inline-minsize-hint-threshold (pi32v2-llvm 23.1.6-2), as
 # m-bootloader has it. An app can have its own: <name>_OPT := 2.
 RUST_OPT ?= z
