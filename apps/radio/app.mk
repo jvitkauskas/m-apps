@@ -25,9 +25,13 @@ BEARSSL_FLAGS := -DBR_USE_UNIX_TIME=0 -DBR_USE_WIN32_TIME=0 -DBR_USE_URANDOM=0 -
 RADIO_O := $(patsubst %.c,build/radio-c/%.o,$(RADIO_C))
 build/radio-c/%.o: %.c $(RADIO_H) apps/radio/app.mk build/rust/options
 	@mkdir -p $(@D)
-	$(CLANG) -target pi32v2 -mcpu=r3 -Oz -ffreestanding -fno-builtin -ffunction-sections -fdata-sections \
+	$(CLANG) -target pi32v2 -mcpu=r3 $(or $(RADIO_C_OPT),-Oz) -ffreestanding -fno-builtin -ffunction-sections -fdata-sections \
 		$(BEARSSL_FLAGS) -Iapps/radio/c -c $< -o $@
 build/fm1/radio.elf build/smk37/radio.elf build/any/radio.elf: $(RADIO_O)
+
+# What opens every record of a stream is built for speed.
+build/radio-c/$(BEARSSL)/src/hash/ghash_ctmul32.o build/radio-c/$(BEARSSL)/src/symcipher/aes_small_ctr.o \
+	build/radio-c/$(BEARSSL)/src/symcipher/aes_small_enc.o: RADIO_C_OPT := -O2
 
 # The same C for this computer, for tests/radio_host.rs.
 HOST_CC ?= cc

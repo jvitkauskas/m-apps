@@ -85,7 +85,7 @@ fn play(url: &str, seconds: f32, out: Option<&str>) -> Result<String, String> {
                 Phase::Failed(why) => return Err(format!("{why} (status {}, TLS {})", f.head.status(), f.tls_error)),
                 Phase::Elsewhere => break,
                 Phase::Playing => {
-                    let more = player.turn(&mut |b| f.sound(&mut pipe, &mut tls, b));
+                    let more = player.turn(&mut |b, _| f.sound(&mut pipe, &mut tls, b, &mut || {}));
                     while player.sound.level() != 0 {
                         pcm.extend(player.sound.ring[(player.sound.tail % sound::RING) as usize]);
                         player.sound.tail = player.sound.tail.wrapping_add(1);

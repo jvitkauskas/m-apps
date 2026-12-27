@@ -3,13 +3,22 @@
 //! HTTPS: BearSSL (c/tls.c) between a connection and what's read from it.
 use crate::fetch::Pipe;
 use crate::http::HOST_MAX;
+use core::ffi::c_void;
 
 unsafe extern "C" {
     fn radio_tls_start(host: *const u8, entropy: *const u8, buf: *mut u8, len: usize) -> i32;
     fn radio_tls_state() -> u32;
     fn radio_tls_error() -> i32;
     fn radio_tls_buf(which: u32, len: *mut usize) -> *mut u8;
-    fn radio_tls_ack(which: u32, len: usize);
+    fn radio_tls_ack(which: u32, len: usize, breathe: extern "C" fn(*mut c_void), ctx: *mut c_void);
+}
+
+/// Called now and then while a record is opened, which can take longer than the sound can wait.
+pub type Breathe<'a> = &'a mut dyn FnMut();
+
+extern "C" fn breathe(ctx: *mut c_void) {
+    // Safety: done()'s, which lends it for as long as the C runs.
+    unsafe { (*ctx.cast::<Breathe<'_>>())() }
 }
 
 const CLOSED: u32 = 1;
@@ -53,26 +62,26 @@ impl Tls {
         }
     }
 
-    fn done(&mut self, which: u32, n: usize) {
-        // Safety: no more than part() gave.
-        unsafe { radio_tls_ack(which, n) }
+    fn done(&mut self, which: u32, n: usize, mut b: Breathe) {
+        // Safety: no more than part() gave; and the C calls b only before it returns.
+        unsafe { radio_tls_ack(which, n, breathe, (&raw mut b).cast()) }
     }
 
     /// Records in and out, as far as they go.
-    pub fn turn(&mut self, pipe: &mut dyn Pipe) {
+    pub fn turn(&mut self, pipe: &mut dyn Pipe, breathe: Breathe) {
         loop {
             let mut moved = false;
             if let Some(b) = self.part(SEND_REC) {
                 let n = pipe.write(b);
                 if n != 0 {
-                    self.done(SEND_REC, n);
+                    self.done(SEND_REC, n, breathe);
                     moved = true;
                 }
             }
             if let Some(b) = self.part(RECV_REC) {
                 let n = pipe.read(b);
                 if n != 0 {
-                    self.done(RECV_REC, n);
+                    self.done(RECV_REC, n, breathe);
                     moved = true;
                 }
             }
@@ -91,7 +100,7 @@ impl Tls {
         let Some(b) = self.part(SEND_APP) else { return 0 };
         let n = b.len().min(from.len());
         b[..n].copy_from_slice(&from[..n]);
-        self.done(SEND_APP, n);
+        self.done(SEND_APP, n, &mut || {});
         n
     }
 
@@ -99,7 +108,7 @@ impl Tls {
         let Some(b) = self.part(RECV_APP) else { return 0 };
         let n = b.len().min(to.len());
         to[..n].copy_from_slice(&b[..n]);
-        self.done(RECV_APP, n);
+        self.done(RECV_APP, n, &mut || {});
         n
     }
 
