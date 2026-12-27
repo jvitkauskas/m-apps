@@ -376,6 +376,22 @@ fn editing() {
     assert_eq!((e.gain(16000), e.gain(1), e.gain(0)), (8192, 262_144, 4096));
 }
 
+/// How many pieces a file in a card's image is in, by its FAT.
+fn pieces(b: &[u8], short: &[u8; 11]) -> usize {
+    let le = |at: usize, n: usize| (0..n).fold(0, |v, i| v | (b[at + i] as usize) << (8 * i));
+    let entry = (0..b.len()).step_by(32).find(|&i| b[i..i + 11] == *short).unwrap();
+    let (fat, mut c) = (le(14, 2) * 512, le(entry + 26, 2) | le(entry + 20, 2) << 16);
+    let mut n = 1;
+    loop {
+        let next = le(fat + 4 * c, 4) & 0xfff_ffff;
+        if next >= 0xfff_fff8 {
+            return n;
+        }
+        n += usize::from(next != c + 1);
+        c = next;
+    }
+}
+
 /// Records frames 0 to n through the ring, as the app does.
 fn record(s: &mut Store, o: &mut Overview, n: u32) {
     o.clear();
@@ -484,6 +500,23 @@ fn card(path: &str) {
     record(&mut s, &mut o, 5000);
     s.ready().unwrap();
     assert!(s.files.info("/samples/TAKE.TMP").is_err());
+    // On a card with gaps where files were, a take is in one piece: a reader may take only so many (LOOM-8: 12).
+    s.files.create("/gaps", true).unwrap();
+    for i in 0..200 {
+        let p = format!("/gaps/{i}");
+        s.files.create(&p, false).unwrap();
+        s.files.write(&p, 0, &[7; 1500]).unwrap();
+    }
+    for i in (0..200).step_by(2) {
+        s.files.remove(&format!("/gaps/{i}")).unwrap();
+    }
+    record(&mut s, &mut o, 60_000);
+    s.files.flush().unwrap();
+    // Safety: leaked, and this program has one thread.
+    let n = pieces(unsafe { std::slice::from_raw_parts(at, len) }, b"TAKE    TMP");
+    println!("  a take of 60000 frames on a card with 100 gaps: {n} pieces");
+    assert!(n <= 2);
+    s.ready().unwrap();
     s.files.flush().unwrap();
     // Safety: leaked, and this program has one thread.
     std::fs::write(path, unsafe { std::slice::from_raw_parts(at, len) }).unwrap();

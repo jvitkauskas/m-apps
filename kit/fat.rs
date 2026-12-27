@@ -152,6 +152,8 @@ pub struct Volume {
     fat_sectors: u32,
     info_sector: u32,
     first_free: u32,
+    /// Where a long stretch was found free, 0 for not yet.
+    stretch: u32,
     per_cluster: u32,
     /// The card's sectors, for keeping streams away from its end.
     card_sectors: u32,
@@ -417,6 +419,7 @@ impl Volume {
             fat_sectors: 0,
             info_sector: 0,
             first_free: 0,
+            stretch: 0,
             per_cluster: 0,
             card_sectors: 0,
             fat_copies: 0,
@@ -478,6 +481,7 @@ impl Volume {
         self.fat_dirty = false;
         self.cursor_cluster = 0;
         self.first_free = 2;
+        self.stretch = 0;
         self.freed = 0;
         if self.info_sector != 0 {
             let b = &mut self.block.0;
@@ -887,6 +891,32 @@ impl Volume {
         self.first_free = c;
         self.freed -= need as i32;
         Ok(first)
+    }
+
+    /// What's written next goes where this many clusters in a row are free, or else to the longest stretch there is, not
+    /// to the gaps files that are gone left. A reader may take a file only in so many pieces, as LOOM-8 does in 12.
+    /// It looks on from the last one it found, so only the first time takes long.
+    pub fn seek_stretch(&mut self, want: u32) -> Result<()> {
+        let from = if self.stretch != 0 { self.stretch } else { self.first_free };
+        let (mut c, mut n, mut best, mut most) = (from, 0, from, 0);
+        for looked in 0..self.clusters {
+            if looked & 0xfff == 0 {
+                crate::app::feed();
+            }
+            n = if self.free(c)? { n + 1 } else { 0 };
+            if n > most {
+                (most, best) = (n, c + 1 - n);
+                if n >= want {
+                    break;
+                }
+            }
+            c += 1;
+            if c >= self.clusters + 2 {
+                (c, n) = (2, 0);
+            }
+        }
+        (self.first_free, self.stretch) = (best, best);
+        Ok(())
     }
 
     /// Writes whole sectors only, within a chain from reserve().

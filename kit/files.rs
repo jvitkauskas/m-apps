@@ -1060,6 +1060,11 @@ impl Files {
         Ok((kb(self.volume.clusters), kb(free)))
     }
 
+    /// For a long file about to be written: it goes where there's this much free in a row (Volume::seek_stretch).
+    pub fn seek_stretch(&mut self, kb: u32) -> Result<()> {
+        self.volume.seek_stretch((kb * 2).div_ceil(self.volume.per_cluster))
+    }
+
     /// What was written, safe on the card: the open file's size, the FAT and the count of free clusters.
     pub fn flush(&mut self) -> Result<()> {
         self.sync()?;
