@@ -6,7 +6,7 @@ radio_OPT := z
 radio_STACK := 0x6000
 # The tick (out.rs: the sound and the panel) runs on the exception stack.
 radio_EXCEPTION_STACK := 0x1000
-radio_LICENSES := LICENSES/Apache-2.0.txt LICENSES/OFL-1.1-Barlow.txt
+radio_LICENSES := third_party/bearssl/LICENSE.txt LICENSES/Apache-2.0.txt LICENSES/OFL-1.1-Barlow.txt
 # RADIO_TEST=log builds a Radio that leaves how each station did in /RADIO.LOG. What it's built with is remembered, so
 # changing it builds the app again.
 RADIO_TEST ?=

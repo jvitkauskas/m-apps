@@ -253,7 +253,7 @@ fn typing<const H: usize>(c: &mut Canvas<H>, m: &Model) {
     }
     const LAYERS: [&[u8]; 3] = [b"abc", b"ABC", b"123 &()"];
     small(c, 16, 88, LAYERS[m.layer.min(2) as usize], if m.layer != 0 { BLUE } else { DIM });
-    small_right(c, NI - 16, 88, b"Hold OCT- for ABC, OCT+ for 123", FAINT);
+    small_right(c, NI - 16, 88, m.hint.text(), FAINT);
     textentry::draw_piano(c, 110, m.layer, m.held);
     small(c, 16, 160, b"The keys type. The last one deletes.", DIM);
 }

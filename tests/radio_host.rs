@@ -789,7 +789,34 @@ fn app(card: &str, out: &str, work: &str) {
     hand_made(&mut a);
     history(&mut a);
     records(&mut a);
+    smk(&mut a);
     println!("the app OK");
+}
+
+/// The SMK-37's names for its buttons, in every place.
+fn smk(a: &mut App) {
+    a.b = Browser::new(boxed(List::new()), boxed(Favorites::new()), true);
+    let mut seen = Vec::new();
+    let mut look = |a: &mut App, name: &str| {
+        a.shot(name);
+        // (a list has no hint)
+        let hint = if a.m.page == look::Page::List { "" } else { a.m.hint.as_str() };
+        seen.push([a.m.bar.as_str(), a.m.keys.as_str(), hint].join(" | "));
+    };
+    a.tick(Input::default());
+    look(a, "smk-home");
+    a.turn(5);
+    a.play();
+    look(a, "smk-search");
+    a.back();
+    a.turn(-3);
+    a.play();
+    look(a, "smk-popular");
+    a.play();
+    look(a, "smk-playing");
+    for s in &seen {
+        assert!(!["OCT", "HOME", "REC SAMPLE"].iter().any(|w| s.replace("SEQ REC", "").contains(w)), "{s}");
+    }
 }
 
 /// Those heard: the last first, each once, and only so many.
