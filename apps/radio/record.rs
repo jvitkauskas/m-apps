@@ -18,6 +18,14 @@ const MOST: u32 = 2048;
 const SPARE_KB: u32 = 1024;
 const MOST_KB: u32 = 2_000_000;
 
+/// Looked for free in a row: over six minutes.
+const STRETCH_KB: u32 = 64 * 1024;
+
+/// Finds where the takes go. The first time reads much of the FAT, so main.rs does it before there's sound.
+pub fn find_room(files: &mut Files) {
+    let _ = files.seek_stretch(STRETCH_KB);
+}
+
 pub type Done<T> = Result<T, Fail>;
 
 pub struct Recorder {
@@ -79,6 +87,7 @@ impl Recorder {
             return Err(Fail::Full);
         }
         files.create(TAKE, false)?;
+        find_room(files);
         files.write(TAKE, 0, &header(0))?;
         self.frames = 0;
         self.on = true;

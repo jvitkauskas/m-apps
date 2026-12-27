@@ -613,6 +613,9 @@ fn run(board: u32, lsb: u32) {
     card::fast(lsb);
     let mounted = sectors != 0 && files.mount(sectors).is_ok();
     if mounted {
+        record::find_room(files);
+    }
+    if mounted {
         let got = files.read("WIFI.TXT", 0, text).unwrap_or(0);
         networks.read(&text[..got]);
         if let Err(e) = favorites.read(files, None) {

@@ -774,8 +774,39 @@ fn hand_made(a: &mut App) {
     fsck(&a.work);
 }
 
+/// How many pieces a file in the image is in, by the FAT.
+fn pieces(short: &[u8; 11]) -> usize {
+    let b = image();
+    let le = |at: usize, n: usize| (0..n).fold(0, |v, i| v | (b[at + i] as usize) << (8 * i));
+    let entry = (0..b.len()).step_by(32).find(|&i| b[i..i + 11] == *short).unwrap();
+    let (fat, mut c) = (le(14, 2) * 512, le(entry + 26, 2) | le(entry + 20, 2) << 16);
+    let mut n = 1;
+    loop {
+        let next = le(fat + 4 * c, 4) & 0xfff_ffff;
+        if next >= 0xfff_fff8 {
+            return n;
+        }
+        n += usize::from(next != c + 1);
+        c = next;
+    }
+}
+
+/// Files that are gone leave gaps from the card's start on, and it's used again from there.
+fn gaps(a: &mut App) {
+    a.files.create("/gaps", true).unwrap();
+    for i in 0..200 {
+        let p = format!("/gaps/{i}");
+        a.files.create(&p, false).unwrap();
+        a.files.write(&p, 0, &[7; 1500]).unwrap();
+    }
+    for i in (0..200).step_by(2) {
+        a.files.remove(&format!("/gaps/{i}")).unwrap();
+    }
+}
+
 /// What's put in the ring is what's in the WAV.
 fn records(a: &mut App) {
+    gaps(a);
     let mut r = record::Recorder::new();
     let mut heard = Vec::new();
     let mut n = 0i32;
@@ -808,6 +839,10 @@ fn records(a: &mut App) {
         assert!(w[504..508] == *b"data" && w[508..512] == (w.len() as u32 - 512).to_le_bytes() && w[4..8] == (w.len() as u32 - 8).to_le_bytes());
         std::fs::write(format!("{}/take{take}.wav", a.s.out), &w).unwrap();
         out::heard(&mut heard);
+        a.files.flush().unwrap();
+        let n = pieces(if take == 1 { b"RAD001  WAV" } else { b"RAD002  WAV" });
+        println!("take {take}: {} KB in {n} pieces", w.len() / 1024);
+        assert!(n <= 2);
     }
     fsck(&a.work);
 }
