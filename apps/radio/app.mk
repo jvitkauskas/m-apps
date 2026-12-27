@@ -2,8 +2,8 @@
 # Radio: stations over WiFi, by http and https. The WiFi is the WiFi app's, TCP is Card Share's, the decoder MP3
 # Player's. HTTPS is BearSSL's (third_party/bearssl), which is C, behind c/tls.c.
 radio_OPT := z
-# The MP3 decoder keeps about 16 KiB on the stack.
-radio_STACK := 0x8000
+# The MP3 decoder keeps about 16 KiB on the stack; 24 KiB are used in all.
+radio_STACK := 0x6000
 # The tick (out.rs: the sound and the panel) runs on the exception stack.
 radio_EXCEPTION_STACK := 0x1000
 radio_LICENSES := LICENSES/Apache-2.0.txt LICENSES/OFL-1.1-Barlow.txt

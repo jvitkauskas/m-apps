@@ -595,6 +595,8 @@ fn main(lsb_mhz: u32) -> i32 {
 
 fn run(board: u32, lsb: u32) {
     let smk = board == 2;
+    #[cfg(radio_log)]
+    stack().fill(UNUSED);
     fm1_time::init();
     board_init(smk);
     display::init(board);
@@ -668,6 +670,22 @@ fn run(board: u32, lsb: u32) {
     board_restore();
 }
 
+#[cfg(radio_log)]
+const UNUSED: u32 = 0x5AC3_B71E;
+
+/// The stack from its bottom to a bit below what's in use.
+#[cfg(radio_log)]
+fn stack() -> &'static mut [u32] {
+    unsafe extern "C" {
+        static mut __main_stack_bottom: u32;
+    }
+    let here = 0u32;
+    let bottom = &raw mut __main_stack_bottom;
+    let words = (&raw const here as usize - bottom as usize) / 4 - 256;
+    // Safety: nothing is there yet, or what's there is only read.
+    unsafe { core::slice::from_raw_parts_mut(bottom, words) }
+}
+
 /// The figures of the station so far, for /RADIO.LOG.
 #[cfg(radio_log)]
 fn tell(name: &[u8], s: &Station, player: &Player, tcp: &Tcp, longest_us: u32) {
@@ -680,6 +698,7 @@ fn tell(name: &[u8], s: &Station, player: &Player, tcp: &Tcp, longest_us: u32) {
         (", s ", (player.done / 1000) * 1000 / player.hz().max(1)), (", KB in ", tcp.st.bytes_in / 1024),
         (", out of order ", tcp.st.held + tcp.st.dropped_order), (", skipped B ", player.skipped),
         (", longest turn us ", longest_us),
+        (", stack never used ", 4 * stack().iter().take_while(|&&w| w == UNUSED).count() as u32),
     ] {
         report.add(what.as_bytes());
         report.add(Line::EMPTY.number(v).text());
@@ -817,6 +836,15 @@ fn listen(
                 Want::Favorites => {
                     let r = on_card(lsb, || browser.favorites.read(files, Some(browser.list))).map_err(say);
                     browser.loaded(r);
+                }
+                Want::Recent => {
+                    let r = on_card(lsb, || favorites::recent(files, browser.list)).map_err(say);
+                    browser.loaded(r);
+                }
+                Want::Heard => {
+                    if let Err(e) = on_card(lsb, || browser.was_heard(files)) {
+                        log!("heard: ", say(e));
+                    }
                 }
                 Want::Favorite(add) => {
                     let r = on_card(lsb, || browser.favorite_on(files, add)).map_err(|e| match e {
