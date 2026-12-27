@@ -227,7 +227,7 @@ card: build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN $(foreach a,$(CARD_APPS)
 # make starter: build/release/m-apps-sd-card.zip, a first card for someone new to m-apps, for either unit: the
 # launcher and STARTER_APPS, all one build for both (build/any), with starter/README.TXT and a sample /WIFI.TXT
 # (starter/WIFI.TXT), to unpack onto a FAT32 card's root. Made the same way each time (tools/card_zip.py).
-STARTER_APPS := mp3 slots unbrick usbdisk wifi share
+STARTER_APPS := mp3 sampler slots unbrick usbdisk wifi share
 starter:
 	$(MAKE) card BOARD=any CARD_APPS="$(STARTER_APPS)"
 	cp starter/README.TXT starter/WIFI.TXT build/any/card/
