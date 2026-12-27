@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! A modded unit's SD card as a USB disk. Eject it on the computer, or press REC (SEQ REC on the SMK-37), to leave.
+//! A modded unit's SD card as a USB disk. Eject it on the computer, or press HOME (SEQ REC on the SMK-37), to leave.
 #![no_std]
 #![cfg_attr(target_arch = "pi32v2", feature(asm_experimental_arch))]
 mod look;
@@ -152,7 +152,7 @@ fn main(lsb_mhz: u32) -> i32 {
     screen.model.card_mib = sectors / 2048;
     screen.model.state = State::Waiting;
     screen.look(&mut clock);
-    // REC leaves from here on.
+    // HOME leaves from here on.
     panel::start(board == 2);
     panel::light_keys(0, KEY_RECOVERY);
     // A press that opened this doesn't count as leaving.
@@ -216,7 +216,7 @@ fn main(lsb_mhz: u32) -> i32 {
     let stats = msc.stats();
     log!(
         if pressed {
-            "REC pressed"
+            "HOME pressed"
         } else if no_host {
             "no host"
         } else {

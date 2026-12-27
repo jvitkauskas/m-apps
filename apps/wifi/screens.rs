@@ -73,8 +73,13 @@ fn keys_line(board: u32, play: &[u8]) -> Line<47> {
     line
 }
 
+/// Moving, and the way back, where the line above says what PLAY does.
+fn move_back(board: u32) -> &'static [u8] {
+    if board == 2 { b"<> MOVE  SEQ REC BACK" } else { b"-/+ MOVE  HOME BACK" }
+}
+
 fn back_key(board: u32) -> &'static [u8] {
-    if board == 2 { b"SEQ REC BACK" } else { b"REC BACK" }
+    if board == 2 { b"SEQ REC BACK" } else { b"HOME BACK" }
 }
 
 /// The title big, or smaller and cut to fit, as a network's name may need.
@@ -285,7 +290,8 @@ pub fn network(
         (back_key(board), DIM)
     };
     let (t, colour) = top_line(note, note_colour, top, colour);
-    c.bar(t, colour, keys_line(board, if a == ACTION_DELETE { b"HOLD" } else { b"OK" }).text());
+    let ok = keys_line(board, b"OK");
+    c.bar(t, colour, if a == ACTION_DELETE { move_back(board) } else { ok.text() });
 }
 
 // ---- listening, and what was heard ----
@@ -410,7 +416,7 @@ pub fn typing(
     c.text(16, 160, Face::Small, count.text(), DIM, 8);
     c.mark(0, 156, N, BAR_Y - 156);
     let (t, colour) = top_line(note, RED, if board == 2 { b"SEQ PLAY DONE" } else { b"PLAY DONE" }, DIM);
-    c.bar(t, colour, if board == 2 { b"SEQ REC CANCEL" } else { b"REC CANCEL" });
+    c.bar(t, colour, if board == 2 { b"SEQ REC CANCEL" } else { b"HOME CANCEL" });
 }
 
 // ---- a test ----

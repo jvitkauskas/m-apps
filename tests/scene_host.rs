@@ -67,8 +67,8 @@ fn main() {
                 slot += 1;
             }
             s.more(first > 0, first + TILES < count);
-            let at = format!("{} / {}", selection + 1, count - 1);
-            let at = if selection + 1 < count { at.as_bytes() } else { b"" };
+            let at = format!("SEQ REC EXIT   {} / {}", selection + 1, count - 1);
+            let at = if selection + 1 < count { at.as_bytes() } else { b"SEQ REC EXIT" };
             s.bar(at, b"< > MOVE   SEQ PLAY START", b"", 0);
         }
         if f != 0 {
@@ -82,7 +82,7 @@ fn main() {
     // and the panel for a card with nothing to start, last
     s.clear_tiles();
     s.message(b"Nothing to start", b"NO APPS IN /MBOOT/APPS");
-    s.bar(b"", b"SEQ PLAY: BACK", b"", 0);
+    s.bar(b"", b"SEQ REC EXIT", b"", 0);
     s.render(0, 0, SIZE, SIZE, &mut frame);
     if out.write_all(frame.as_flattened()).is_err() || out.flush().is_err() {
         std::process::exit(2);

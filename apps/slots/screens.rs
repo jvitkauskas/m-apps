@@ -114,8 +114,13 @@ fn keys_line(board: u32, play: &[u8]) -> Line {
     line
 }
 
+/// Moving, and the way back.
+fn move_back(board: u32) -> &'static [u8] {
+    if board == 2 { b"<> MOVE  SEQ REC BACK" } else { b"-/+ MOVE  HOME BACK" }
+}
+
 fn back_key(board: u32) -> &'static [u8] {
-    if board == 2 { b"SEQ REC BACK" } else { b"REC BACK" }
+    if board == 2 { b"SEQ REC BACK" } else { b"HOME BACK" }
 }
 
 fn header(canvas: &mut Canvas, title: &[u8], right: &[u8]) {
@@ -383,8 +388,10 @@ pub fn screen_slot(
         Action::Delete => b"Hold PLAY to delete",
         Action::Back => back_key(board),
     };
-    let bottom = keys_line(board, if a == Action::Back { b"BACK" } else { b"HOLD" });
-    canvas.bar(top, if a == Action::Delete { RED } else { DIM }, bottom.as_bytes());
+    let back = keys_line(board, b"BACK");
+    // The line above says what PLAY does.
+    let bottom = if a == Action::Back { back.as_bytes() } else { move_back(board) };
+    canvas.bar(top, if a == Action::Delete { RED } else { DIM }, bottom);
 }
 
 /// Naming a slot: the text so far, what it'll be if left empty, the layer, the piano keys held, the cursor's blink.
@@ -429,7 +436,7 @@ pub fn screen_name(
     } else {
         (if smk { b"SEQ PLAY SAVE" } else { b"PLAY SAVE" }, DIM)
     };
-    canvas.bar(top, top_colour, if smk { b"SEQ REC CANCEL" } else { b"REC CANCEL" });
+    canvas.bar(top, top_colour, if smk { b"SEQ REC CANCEL" } else { b"HOME CANCEL" });
 }
 
 const WORK_X: i32 = 12;

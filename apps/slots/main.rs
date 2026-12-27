@@ -164,10 +164,10 @@ impl State {
     }
 
     /// Waits for a key, scanning the matrix. `tick`, if true, runs the naming page's tick each poll.
-    /// The buttons that do something on a list or a slot's page: those that move, REC, which goes back, and PLAY.
+    /// The buttons that do something on a list or a slot's page: those that move, HOME, which goes back, and PLAY.
     fn lights(&self, play: bool) {
         let (prev, next) = panel::prev_next();
-        panel::lights(0, prev | next | panel::REC | if play { panel::PLAY } else { 0 });
+        panel::lights(0, prev | next | panel::back() | if play { panel::PLAY } else { 0 });
     }
 
     fn next_press(&mut self, tick: bool) {
@@ -236,7 +236,7 @@ impl State {
 
     /// Redraws while the layer keys change, which are held rather than pressed, and blinks the cursor.
     fn name_tick(&mut self, ms: u32) {
-        textentry::lights(textentry::layer(self.keys.buttons), panel::PLAY | panel::REC);
+        textentry::lights(textentry::layer(self.keys.buttons), panel::PLAY | panel::back());
         let layers = self.keys.buttons & (keys::OCT_DOWN | keys::OCT_UP);
         let was = self.blink_ms < BLINK_MS;
         self.blink_ms = (self.blink_ms + ms) % (2 * BLINK_MS);
@@ -254,7 +254,7 @@ impl State {
         self.draw_name();
         loop {
             self.next_press(true);
-            if self.keys.buttons_pressed & keys::REC != 0 {
+            if self.keys.buttons_pressed & keys::BACK != 0 {
                 return false;
             }
             self.name_note = b"";
@@ -321,7 +321,7 @@ impl State {
             self.lights(true);
             self.next_press(false);
             let pressed = self.keys.buttons_pressed;
-            if pressed & keys::REC != 0 {
+            if pressed & keys::BACK != 0 {
                 return Action::Back;
             }
             if pressed & keys::PREV != 0 {
@@ -434,7 +434,7 @@ fn main(lsb_mhz: u32) -> i32 {
         s.lights(card_ok || screens::item(s.slots, view, selection) == Item::Back);
         s.next_press(false);
         let pressed = s.keys.buttons_pressed;
-        let back = pressed & keys::REC != 0;
+        let back = pressed & keys::BACK != 0;
         if pressed & keys::PREV != 0 {
             selection = if selection != 0 { selection - 1 } else { items - 1 };
         } else if pressed & keys::NEXT != 0 {

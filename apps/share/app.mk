@@ -4,7 +4,7 @@
 share_OPT := $(RUST_OPT)
 # smb.rs keeps a few paths (256 B) and a challenge on the stack.
 share_STACK := 0x8000
-# SHARE_TEST=leave builds a Share that leaves, as REC does, when a computer makes a file named LEAVE at the share's
+# SHARE_TEST=leave builds a Share that leaves, as HOME does, when a computer makes a file named LEAVE at the share's
 # top, so a test can end it with no one at the keys. Never on a card: anyone on the network could end it. What it's
 # built with is remembered, so changing it builds the app again.
 SHARE_TEST ?=

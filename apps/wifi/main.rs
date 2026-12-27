@@ -35,7 +35,7 @@ use kit::board::{board_init, board_restore};
 use kit::canvas::{self, Canvas, DIM, GREEN, Plain, RED};
 use kit::fat::{ATTR_ARCHIVE, Volume};
 use kit::hw::{Reg, bit, sync_cpu};
-use kit::keys::{Keys, NEXT, OCT_DOWN, OCT_UP, PLAY, PREV, REC};
+use kit::keys::{BACK, Keys, NEXT, OCT_DOWN, OCT_UP, PLAY, PREV};
 use kit::log::Hex;
 use kit::platform::{hal_delay_us, hal_timer_clock};
 use kit::{Global, app, card, display, log, panel, textentry};
@@ -353,10 +353,10 @@ impl App {
         }
     }
 
-    /// The buttons that do something on a list or a network's page: those that move, REC, which goes back, and PLAY.
+    /// The buttons that do something on a list or a network's page: those that move, HOME, which goes back, and PLAY.
     fn lights(&self, play: bool) {
         let (prev, next) = panel::prev_next();
-        panel::lights(0, prev | next | panel::REC | if play { panel::PLAY } else { 0 });
+        panel::lights(0, prev | next | panel::back() | if play { panel::PLAY } else { 0 });
     }
 
     fn wait_press(&mut self) {
@@ -392,7 +392,7 @@ impl App {
 
     /// Redraws while the layer keys change, which are held rather than pressed, and blinks the cursor.
     fn type_tick(&mut self, t: &mut Typing, ms: u32) {
-        textentry::lights(textentry::layer(self.s.keys.buttons), panel::PLAY | panel::REC);
+        textentry::lights(textentry::layer(self.s.keys.buttons), panel::PLAY | panel::back());
         let layers = self.s.keys.buttons & (OCT_DOWN | OCT_UP);
         let was = t.blink_ms < BLINK_MS;
         t.blink_ms = (t.blink_ms + ms) % (2 * BLINK_MS);
@@ -415,7 +415,7 @@ impl App {
         self.draw_type(&t);
         loop {
             self.next_press(|app, ms| app.type_tick(&mut t, ms));
-            if self.pressed(REC) {
+            if self.pressed(BACK) {
                 return false;
             }
             t.note = None;
@@ -439,14 +439,14 @@ impl App {
         panel::dark(|| test(&mut self.radio, self.canvas, ssid, pass, r))
     }
 
-    /// A test's result, shown until PLAY or REC.
+    /// A test's result, shown until PLAY or HOME.
     fn show_result(&mut self, ssid: &[u8], why: Note, r: &Joined, bar_top: &[u8], bar_colour: u16, bar_keys: &[u8]) {
         screens::test(self.canvas, ssid, r.step, true, why.map(str::as_bytes), r, bar_top, bar_colour, bar_keys);
         self.send_all();
-        panel::lights(0, panel::PLAY | panel::REC);
+        panel::lights(0, panel::PLAY | panel::back());
         loop {
             self.wait_press();
-            if self.pressed(PLAY | REC) {
+            if self.pressed(PLAY | BACK) {
                 break;
             }
         }
@@ -483,9 +483,9 @@ impl App {
             }
             let keys: &[u8] = match (ask, board == 2) {
                 (true, true) => b"SEQ REC EDIT",
-                (true, false) => b"REC EDIT",
+                (true, false) => b"HOME EDIT",
                 (false, true) => b"SEQ REC BACK",
-                (false, false) => b"REC BACK",
+                (false, false) => b"HOME BACK",
             };
             let top: &[u8] = if board == 2 { b"SEQ PLAY: save it anyway" } else { b"PLAY: save it anyway" };
             self.show_result(ssid, why, &r, top, RED, keys);
@@ -530,7 +530,7 @@ impl App {
             self.send_all();
             self.lights(self.s.heard[..count].get(selection).is_none_or(|ap| ap.security != OTHER));
             self.wait_press();
-            if self.pressed(REC) {
+            if self.pressed(BACK) {
                 return None;
             }
             if self.pressed(PREV) {
@@ -630,7 +630,7 @@ impl App {
             note = None;
             self.lights(true);
             self.wait_press();
-            if self.pressed(REC) {
+            if self.pressed(BACK) {
                 return None;
             }
             if self.pressed(PREV) {
@@ -721,7 +721,7 @@ impl App {
             note_colour = DIM;
             self.lights(true);
             self.wait_press();
-            let back = self.pressed(REC);
+            let back = self.pressed(BACK);
             if self.pressed(PREV) {
                 selection = if selection != 0 { selection - 1 } else { items - 1 };
             } else if self.pressed(NEXT) {

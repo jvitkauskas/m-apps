@@ -275,7 +275,9 @@ impl Screen<'_> {
 
     fn bar(&mut self, selection: u32, note: &[u8], colour: u16) {
         let mut at = Line::new();
+        at.push(if self.board == 2 { b"SEQ REC EXIT" } else { b"HOME EXIT" });
         if selection < self.count() {
+            at.push(b"   ");
             at.number(selection + 1);
             at.push(b" / ");
             at.number(self.count());
@@ -308,7 +310,7 @@ struct Keys {
 }
 
 /// A test build's keys (make PICKER_KEYS=...), one every 1.5 s, on through the apps it starts: < > and s for start,
-/// r for REC.
+/// r for HOME (SEQ REC).
 #[cfg(picker_keys)]
 const SCRIPT: &[u8] = env!("PICKER_KEYS").as_bytes();
 #[cfg(not(picker_keys))]
@@ -444,7 +446,7 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
     if let Some(e) = error {
         screen.scene.clear_tiles();
         screen.scene.message(b"Nothing to start", e.as_bytes());
-        let back: &[u8] = if st.board == 2 { b"SEQ PLAY: BACK" } else { b"PLAY: BACK" };
+        let back: &[u8] = if st.board == 2 { b"SEQ REC EXIT" } else { b"HOME EXIT" };
         screen.scene.bar(b"", back, b"", 0);
         st.selection = 0;
     } else {
@@ -456,7 +458,7 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         screen.bar(st.selection, note.as_ref().map_or(b"", Line::get), scene::RED);
     }
     screen.draw(0, 0, SIZE, SIZE);
-    // What does something glows, and the rest is dark. REC goes back, and so does PLAY with nothing to start.
+    // What does something glows, and the rest is dark. HOME goes back, and so does PLAY with nothing to start.
     let moves = if error.is_none() { KEY_PREV | KEY_NEXT } else { 0 };
     panel::light_keys(0, KEY_SELECT | KEY_RECOVERY | moves);
     let k = &mut st.keys;
@@ -466,7 +468,7 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         let frame = T4_CNT.read();
         let keys = k.press();
         if keys & KEY_RECOVERY != 0 {
-            // REC (SEQ REC) leaves, as "Back" does.
+            // HOME (SEQ REC) leaves, as "Back" does.
             st.selection = count;
             break;
         } else if keys & KEY_SELECT != 0 {

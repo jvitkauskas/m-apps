@@ -187,10 +187,15 @@ pub fn lights(lit: u64, glow: u64) {
     });
 }
 
-/// Which button each of `kit::board`'s keys is.
+/// What goes back, in every app: HOME, or SEQ REC on the SMK-37, which has no HOME.
+pub fn back() -> u64 {
+    if smk() { REC } else { HOME }
+}
+
+/// Which button each of `kit::board`'s keys is. KEY_RECOVERY is what goes back, REC only on the SMK-37.
 fn board_buttons() -> [(u32, u64); 4] {
     let (prev, next) = prev_next();
-    [(KEY_PREV, prev), (KEY_NEXT, next), (KEY_SELECT, PLAY), (KEY_RECOVERY, REC)]
+    [(KEY_PREV, prev), (KEY_NEXT, next), (KEY_SELECT, PLAY), (KEY_RECOVERY, back())]
 }
 
 /// The buttons of a set of `kit::board`'s keys.
@@ -198,7 +203,7 @@ pub fn buttons(keys: u32) -> u64 {
     board_buttons().into_iter().filter(|&(key, _)| keys & key != 0).fold(0, |set, (_, button)| set | button)
 }
 
-/// As `kit::board::board_keys()`, which can't be called while the tick reads the keys.
+/// For `kit::board::board_keys()`, which can't be called while the tick reads the keys.
 pub fn board_keys() -> u32 {
     let held = held();
     board_buttons().into_iter().filter(|&(_, button)| held & button != 0).fold(0, |keys, (key, _)| keys | key)
@@ -217,7 +222,7 @@ pub fn as_keys(set: u64) -> (u32, u32) {
     let (prev, next) = prev_next();
     let named = [
         (prev, keys::PREV), (next, keys::NEXT), (OCT_DOWN, keys::OCT_DOWN), (OCT_UP, keys::OCT_UP), (PLAY, keys::PLAY),
-        (REC, keys::REC),
+        (REC, keys::REC), (back(), keys::BACK),
     ];
     let buttons = named.into_iter().filter(|&(button, _)| set & button != 0).fold(0, |all, (_, key)| all | key);
     (piano(set & PIANO_KEYS), buttons)

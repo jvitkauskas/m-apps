@@ -23,7 +23,7 @@ fn scene<const H: usize>(c: &mut Canvas<H>) {
     for (x, y) in [(150, 150), (-12, 100), (225, -9), (60, 220)] {
         c.sprite(x, y, 31, 37, &rgb, &alpha);
     }
-    c.draw_bar(b"A line above", DIM, b"REC LEAVE");
+    c.draw_bar(b"A line above", DIM, b"HOME EXIT");
 }
 
 struct Random(u32);

@@ -17,13 +17,15 @@ use crate::platform::{gpio_input, gpio_level, gpio_read, hal_delay_us};
 pub const PIANO: u32 = 27;
 
 /// Buttons, as bits of [`Keys::buttons`]. PREV and NEXT move through a list: OCT- and OCT+ on the FM-1, which has no
-/// others, and < and > on the SMK-37. PLAY is SEQ PLAY and REC is SEQ REC on the SMK-37.
+/// others, and < and > on the SMK-37. PLAY is SEQ PLAY and REC is SEQ REC on the SMK-37. BACK goes back in every app:
+/// HOME on the FM-1, and SEQ REC on the SMK-37, which has no HOME.
 pub const PREV: u32 = 0x1;
 pub const NEXT: u32 = 0x2;
 pub const PLAY: u32 = 0x4;
 pub const REC: u32 = 0x8;
 pub const OCT_DOWN: u32 = 0x10;
 pub const OCT_UP: u32 = 0x20;
+pub const BACK: u32 = 0x40;
 
 #[derive(Clone, Copy, Default)]
 pub struct Keys {
@@ -58,7 +60,7 @@ pub const SMK_KEYS: [u8; PIANO as usize] = [
 ];
 /// SMK-37 buttons: OCTAVE-, OCTAVE+, SEQ PLAY, SEQ REC, <, >.
 const SMK_BUTTONS: [(u8, u32); 6] =
-    [(0x66, OCT_DOWN), (0x36, OCT_UP), (0x16, PLAY), (0x46, REC), (0x96, PREV), (0x56, NEXT)];
+    [(0x66, OCT_DOWN), (0x36, OCT_UP), (0x16, PLAY), (0x46, REC | BACK), (0x96, PREV), (0x56, NEXT)];
 pub const SMK_ROWS: [(u32, u32); 8] = [(PA, 2), (PA, 5), (PA, 6), (PA, 7), (PA, 9), (PH, 6), (PH, 8), (PH, 9)];
 
 struct State {
@@ -121,6 +123,7 @@ fn read_matrix() -> (u32, u32) {
                     14.. => piano |= 1 << (id - 14),
                     0 => buttons |= PREV | OCT_DOWN,
                     1 => buttons |= NEXT | OCT_UP,
+                    8 => buttons |= BACK,
                     12 => buttons |= PLAY,
                     13 => buttons |= REC,
                     _ => {}

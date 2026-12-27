@@ -60,7 +60,7 @@ The drivers are m-bootloader's Rust crate (the `m-bootloader` submodule, `rust/s
 | `kit::mem` | `copy()`: copying bytes a word at a time. The runtime's `memcpy` goes a byte at a time, to stay small; on Card Share's TCP rings this was about 2.5 times as fast |
 | `kit::load` | Loading an app or the launcher from the card, and META.TXT |
 | `kit::keys`, `kit::textentry` | The whole key matrix, and typing on the piano keys |
-| `kit::panel` | Every button, light and knob from a timer interrupt, so the lights stay steady while the app draws or reads the card: `start()` after `board_init()`, `light_keys(lit, glow)`, `board_keys()` in place of `kit::board`'s, and `stop()` before `board_restore()`. What does something now glows, the button that goes back too; what's going on is lit; the rest is dark |
+| `kit::panel` | Every button, light and knob from a timer interrupt, so the lights stay steady while the app draws or reads the card: `start()` after `board_init()`, `light_keys(lit, glow)`, `board_keys()` in place of `kit::board`'s, and `stop()` before `board_restore()`. What does something now glows, HOME, which goes back in every app (SEQ REC on the SMK-37: `panel::back()`), too; what's going on is lit; the rest is dark |
 | `kit::audio` | Sound out, polled: fill a half buffer when one comes free |
 | `kit::pot` | The FM-1's VOL knob, polled, 0 to 1023. Not on the SMK-37, where its pin is the screen's clock |
 | `kit::canvas`, `kit::pixel` | The launcher's look, and the 90s look, drawn in RAM and sent as it changes |
