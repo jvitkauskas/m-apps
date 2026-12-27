@@ -158,9 +158,9 @@ Each app has a folder of its own in `/MBOOT/APPS`, as the Homebrew Channel has t
 /MBOOT/APPS/MP3/...            the app's own files
 ```
 
-`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi, share and sampler. Copy it to the card's root.
+`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi, share, sampler and files. Copy it to the card's root.
 
-**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, MP3 Player, Sampler, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
+**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, Files, MP3 Player, Sampler, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
 
 `META.TXT` is plain text, lines of `key=value`, and every line is optional:
 
@@ -217,6 +217,20 @@ Records what a computer or a phone plays over USB, and saves it as a WAV in `/sa
 - **A firmware can open it** and get the recording back. It leaves `CALL.TXT` in the app's folder, starts the app from RAM, telling it that folder as the launcher does, and reads `REPLY.TXT` there after the restart. The call can give the firmware's colours and the track, page and sound that asked, which the sampler then shows. The format is in fm1-base's `docs/MAPPS.md`; `apps/sampler/call.rs` is this side. m-bootloader needs no change.
 - **USB and the panel** run in a 10 kHz timer interrupt (`kit/tick.rs`, `kit/usb_audio.rs`), so a slow card write doesn't lose a packet. HOME goes back to the launcher, or restarts into the firmware that opened it.
 - **`make SAMPLER_TEST=1`** builds a silent sampler that works its own keys, for checking with a known signal (`tools/sampler_signal.py`) with no one at the unit.
+
+### files
+
+Looks through the card's folders on the unit: plays WAV and MP3 files, reads text and Markdown, and makes folders, renames, moves, copies and deletes. It needs a card mod, the same as `usbdisk`.
+
+- **Keys:** SELECT, or OCT- and OCT+ (`<` and `>` on the SMK-37), moves, and PLAY opens. Holding PLAY on a file or folder shows what else can be done with it. HOME (SEQ REC) goes back, up a folder, and from the card's root to the launcher.
+- **Sound:** WAV files of 8 to 32 bits or 32-bit float, at 4 to 192 kHz, and MP3 files, one at a time. The decoder and the ring are MP3 Player's (`apps/mp3/minimp3.rs`, `apps/mp3/sound.rs`).
+- **Text:** SELECT scrolls by a line, OCT- and OCT+ by a page. A file can be any length. The font is ASCII, so accents are dropped and anything else shows as `?`.
+- **Moving and copying:** choose it, go to the folder, and press PLAY on "Move here" or "Copy here". Nothing is ever written over: a copy whose name is taken gets a number, and a move says so. A copy is called `~copying.tmp` until it's whole, so one that's stopped, or that the power goes in, never looks finished. HOME stops one on the way.
+- **Deleting** takes a two-second hold of PLAY, and can't be undone. A folder is deleted with everything in it, and its page says how much that is first.
+- **`/MBOOT`** (the launcher, the apps and the slots) can be looked at and copied from, and never changed.
+- **A folder's list** has its first 800 names, or 24 KB of them, folders first, and leaves out names that start with a dot.
+
+`browse.rs`, `look.rs`, `store.rs` and `text.rs` touch no hardware but the card, so `tests/filesapp_host.rs` runs the whole app on a card image by its keys.
 
 ### jpeg
 
@@ -351,4 +365,4 @@ MIT, as m-bootloader is. See [LICENSE](LICENSE). Some parts have their own licen
 
 The MPL-2.0 and Apache-2.0 texts are in `LICENSES/`, with the font's licence.
 
-**A built app carries its own notice.** An app with any of these in it has a `NOTICE.TXT` beside it on the card and in its release tar, as these licences ask of a copy given to someone: what's under which licence, by whom, a link to the source it was built from, and the font licences in full. `make card` writes it from `apps/<app>/NOTICE.TXT`, with `@SOURCE@` made the commit's (or tag's) address, then each file in `<app>_LICENSES` in the `Makefile`. The launcher's is `apps/picker/NOTICE.TXT`, in `/MBOOT`. Today these have one: `tone` and `mp3` (MPL-2.0 sound output; `mp3` also the MPL-2.0 tick, panel, keys and VOL knob, and credits minimp3), `slots` (MPL-2.0 tick, panel, keys and typing, the Barlow font), `usbdisk` (MPL-2.0 tick, panel and keys, the Barlow font), the launcher (the MPL-2.0 tick, panel and keys, the Barlow font), `unbrick` (the DejaVu glyphs), `wifi` (the MPL-2.0 and Apache-2.0 radio and WiFi stack, tick, panel, keys and typing, the Barlow font; the Apache-2.0 text in full), `share` (the same stack, tick, panel and keys, the Barlow font), and `sampler` (MPL-2.0 sound output, USB audio, tick, panel, keys, typing and VOL knob, the Barlow font). An app using none of them needs no notice: `hello`, `crashtest`, `hangtest` and `jpeg` are MIT throughout.
+**A built app carries its own notice.** An app with any of these in it has a `NOTICE.TXT` beside it on the card and in its release tar, as these licences ask of a copy given to someone: what's under which licence, by whom, a link to the source it was built from, and the font licences in full. `make card` writes it from `apps/<app>/NOTICE.TXT`, with `@SOURCE@` made the commit's (or tag's) address, then each file in `<app>_LICENSES` in the `Makefile`. The launcher's is `apps/picker/NOTICE.TXT`, in `/MBOOT`. Today these have one: `tone` and `mp3` (MPL-2.0 sound output; `mp3` also the MPL-2.0 tick, panel, keys and VOL knob, and credits minimp3), `files` (the same as `mp3`, and the typing, the Barlow font), `slots` (MPL-2.0 tick, panel, keys and typing, the Barlow font), `usbdisk` (MPL-2.0 tick, panel and keys, the Barlow font), the launcher (the MPL-2.0 tick, panel and keys, the Barlow font), `unbrick` (the DejaVu glyphs), `wifi` (the MPL-2.0 and Apache-2.0 radio and WiFi stack, tick, panel, keys and typing, the Barlow font; the Apache-2.0 text in full), `share` (the same stack, tick, panel and keys, the Barlow font), and `sampler` (MPL-2.0 sound output, USB audio, tick, panel, keys, typing and VOL knob, the Barlow font). An app using none of them needs no notice: `hello`, `crashtest`, `hangtest` and `jpeg` are MIT throughout.

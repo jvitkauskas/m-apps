@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Plays the MP3 files in the card's root, one after another, polled, in the look of a 90s desktop player (ui.rs).
-//! SELECT moves through the playlist, without changing what plays until PLAY. OCT- and OCT+ (< and > on the SMK-37) move through the playlist, and a track moved to starts at once; held while
+//! SELECT moves through the playlist, without changing what plays until PLAY. OCT- and OCT+ (< and > on the SMK-37)
+//! move through it too, and a track moved to starts at once; held while
 //! playing, they rewind and fast-forward. PLAY starts and pauses, and on "back" it leaves, as HOME (SEQ REC) does from
 //! anywhere. On the FM-1, the VOL knob sets the volume (kit::pot).
 //!
@@ -11,10 +12,11 @@
 // The decoder, the ring and the analyser are optimised for speed, as the C was -O2 (app.mk).
 #![cfg_attr(target_arch = "pi32v2", feature(optimize_attribute))]
 mod minimp3;
+mod sound;
 mod spectrum;
 mod ui;
 
-use kit::audio::{self, Audio, HALF_FRAMES, RATE_DEN, RATE_NUM};
+use kit::audio::{self, RATE_DEN, RATE_NUM};
 use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT, board_init, board_restore};
 use kit::canvas::{Hooks, Plain};
 use kit::fat::{Entry, Named, Volume};
@@ -22,17 +24,13 @@ use kit::hw::Reg;
 use kit::pixel::{self, Pixel};
 use kit::platform::hal_delay_us;
 use kit::{Aligned, Global, app, card, display, log, panel, pot};
+use sound::{RING, Sound};
 use minimp3::{FrameInfo, MAX_SAMPLES_PER_FRAME, Mp3Dec, mp3dec_decode_frame, mp3dec_init};
 use ui::{Model, NAME_BYTES, Names, PAUSED, PLAYING, STOPPED, Ui};
 
 const MOST_FILES: usize = 64;
 const CHUNK: usize = 4096;
 const INPUT: usize = 16 * 1024;
-/// Samples are 16-bit; the DAC takes 24.
-const SAMPLE_SHIFT: u32 = 7;
-/// The frames a change of volume takes: a power of two, within a half.
-const GLIDE: usize = 1024;
-const _: () = assert!(GLIDE.is_power_of_two() && GLIDE <= HALF_FRAMES);
 const TIMER_CON: Reg = Reg::at::<0x10800>();
 const TIMER_COUNT: Reg = Reg::at::<0x10804>();
 const TIMER_PERIOD: Reg = Reg::at::<0x10808>();
@@ -46,8 +44,6 @@ const SEEK_EVERY_MS: u32 = 150;
 /// PREV goes back to the start of the track after this long, and to the one before it sooner.
 const RESTART_AFTER_S: u32 = 3;
 const IDLE_POLL_US: u32 = 10000;
-/// The ring, in stereo frames: a power of two.
-const RING: u32 = 8192;
 /// The most one decoded frame can make: 1152 samples, or 576 at 8 kHz made into 44.1 kHz.
 const MOST_PER_FRAME: u32 = 3200;
 /// How often the screen and keys are looked at while playing.
@@ -98,89 +94,6 @@ impl Clock {
         self.ticks = self.ticks.wrapping_add(whole * TICKS_PER_MS);
         self.ms = self.ms.wrapping_add(whole);
         self.ms
-    }
-}
-
-/// The ring and the sound it goes to.
-struct Sound {
-    audio: Option<Audio>,
-    /// Written at head, read at tail, both counting up for ever.
-    ring: &'static mut [[i16; 2]; RING as usize],
-    head: u32,
-    tail: u32,
-    /// Muted while paused. Primed once a half's worth has come after a clear, so the gap while a track starts isn't
-    /// counted as running short.
-    muted: bool,
-    primed: bool,
-    short_halves: u32,
-    /// The volume from the VOL knob, 0 to 4096 (as it was). None where there's no knob to read: the SMK-37.
-    gain: Option<i32>,
-}
-
-impl Sound {
-    fn level(&self) -> u32 {
-        self.head.wrapping_sub(self.tail)
-    }
-
-    fn clear(&mut self) {
-        self.tail = self.head;
-        self.primed = false;
-    }
-
-    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
-    fn put(&mut self, left: i32, right: i32) {
-        self.ring[(self.head % RING) as usize] = [left as i16, right as i16];
-        self.head = self.head.wrapping_add(1);
-    }
-
-    /// Fills a free half buffer, if there is one, from the ring; or with silence while paused or stopped. A ring that
-    /// runs short is counted while playing, and the rest of that half is silent.
-    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
-    fn pump(&mut self, playing: bool) {
-        if self.gain.is_some() {
-            pot::poll();
-        }
-        let level = self.level() as usize;
-        let Some(audio) = self.audio.as_mut() else {
-            return;
-        };
-        let Some(which) = audio.free_half() else {
-            return;
-        };
-        let mut n = if self.muted { 0 } else { level };
-        if n >= HALF_FRAMES {
-            n = HALF_FRAMES;
-            self.primed = true;
-        } else if !self.muted && self.primed && playing {
-            self.short_halves += 1;
-        }
-        // The knob squared, as ears hear loudness, and off at the bottom. It moves from the last half's volume to
-        // this one's across the half, so turning it doesn't click. Both are worked out without dividing: the compiler
-        // makes a division by a constant a 64-bit multiply, and inline among the ring's 16-bit loads one of those can
-        // corrupt registers on this CPU (felucca-bsp's docs/CPU.md).
-        let from = self.gain.unwrap_or(4096);
-        let to = match (self.gain, pot::value()) {
-            (Some(_), Some(v)) => {
-                let v = (i32::from(v) - 8).max(0);
-                ((v * v * 262) >> 16).min(4096)
-            }
-            _ => from,
-        };
-        if self.gain.is_some() {
-            self.gain = Some(to);
-        }
-        let half = audio.half(which);
-        let (sound, silence) = half.split_at_mut(2 * n);
-        for (i, frame) in sound.chunks_exact_mut(2).enumerate() {
-            let [left, right] = self.ring[(self.tail % RING) as usize];
-            // There in 1024 of the half's frames, then steady. 4096 is exactly << SAMPLE_SHIFT.
-            let g = if from == to { from } else { from + (((to - from) * i.min(GLIDE) as i32) >> GLIDE.ilog2()) };
-            frame[0] = (i32::from(left) * g) >> (12 - SAMPLE_SHIFT);
-            frame[1] = (i32::from(right) * g) >> (12 - SAMPLE_SHIFT);
-            self.tail = self.tail.wrapping_add(1);
-        }
-        silence.fill(0);
-        audio.filled();
     }
 }
 
