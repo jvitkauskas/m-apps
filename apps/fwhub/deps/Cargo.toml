@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# The crates.io crates the sloppy app uses, built by cargo for pi32v2 against the kit sysroot (apps/sloppy/app.mk)
+# and for the computer, for the host tests. Vendored in vendor/ (cargo vendor), so a build needs no network.
+[package]
+name = "fwhub_deps"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "socket-dns", "socket-udp"] }
+
+
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+debug = 0

@@ -1,3 +1,21 @@
 build/
 toolchain
 __pycache__/
+
+# Local device data and credentials (starter/WIFI.TXT is a public example).
+/WIFI.TXT
+/MBOOT/
+/.env
+/.env.*
+!/.env.example
+/.aws/
+/.ssh/
+/.codex/
+/.agents/
+
+# Local logs, card images and operating-system metadata.
+*.log
+*.log.*
+/*.img
+/*.dump
+.DS_Store

@@ -293,6 +293,44 @@ impl State {
         }
     }
 
+    /// Browser handoff: only this exact package can be installed, after a fresh physical PLAY hold.
+    /// REC returns to the browser; no Slots menus or delete action are exposed.
+    fn browser_install(&mut self, index: usize) {
+        let actions = [Action::Load, Action::Back];
+        // Drain the button that launched the browser action before accepting confirmation.
+        loop {
+            keys::scan(&mut self.keys);
+            if self.keys.buttons == 0 { break; }
+            app::feed();
+            hal_delay_us(POLL_US);
+        }
+        loop {
+            screens::screen_slot(self.ui.canvas, &self.slots.list[index], self.board, false,
+                self.slots.pending() == Some(index), &actions, 0, 0);
+            self.ui.canvas.send_all(&mut Sending::plain());
+            self.next_press(false);
+            if self.keys.buttons_pressed & keys::REC != 0 { return; }
+            if self.keys.buttons_pressed & keys::PLAY == 0 || !self.hold(index, &actions, 0) { continue; }
+            log!("browser install confirmed");
+            let error = self.on_card(|slots, ui, _| slots.install(&Chip, ui, index));
+            log!("browser install: ", error.unwrap_or("ok"));
+            if let Some(error) = error {
+                screens::screen_work(self.ui.canvas, b"Install stopped", error.as_bytes(), true);
+                self.ui.canvas.send_all(&mut Sending::plain());
+                self.next_press(false);
+                return;
+            }
+            self.leave_card();
+            screens::screen_work(self.ui.canvas, b"Done", b"Starting the firmware", false);
+            self.ui.canvas.send_all(&mut Sending::plain());
+            hal_delay_us(1_000_000);
+            board_restore();
+            app::guard(false);
+            sync_cpu();
+            hal_reset();
+        }
+    }
+
     /// What to do with a slot.
     fn slot_page(&mut self, index: usize, here: bool, pending: bool) -> Action {
         let mut actions = [Action::Back; 3];
@@ -393,6 +431,39 @@ fn main(lsb_mhz: u32) -> i32 {
     {
         view = View::Firmware;
         selection = screens::place(s.slots, view, i);
+    }
+    // Consume the exact-package request before confirmation; it cannot replay after a reset.
+    if card_ok {
+        card_on(lsb_mhz);
+        let mut v = kit::fat::Volume::new();
+        let sectors = card::start_card(lsb_mhz);
+        let requested = if v.mount(sectors).is_ok() { kit::fwrequest::take(&mut v).ok().flatten() } else { None };
+        card::close();
+        if let Some(id) = requested {
+            let mut error = s.open_slots(&mut here);
+            let chosen=if error.is_none() {
+                card_on(lsb_mhz);
+                let result=s.slots.find_package(&id);
+                card::close();
+                match result {Ok(index)=>index,Err(why)=>{error=Some(why);None}}
+            } else {None};
+            if error.is_none() {
+                if let Some(i) = chosen {
+                    s.browser_install(i);
+                } else {
+                    screens::screen_work(s.ui.canvas, b"Cannot install", b"Requested file is missing", true);
+                    s.ui.canvas.send_all(&mut Sending::plain());
+                    s.next_press(false);
+                }
+            } else {
+                screens::screen_work(s.ui.canvas, b"Cannot install", error.unwrap_or("Card error").as_bytes(), true);
+                s.ui.canvas.send_all(&mut Sending::plain());
+                s.next_press(false);
+            }
+            s.leave_card();
+            board_restore();
+            return kit::fwrequest::RETURN_TO_BROWSER;
+        }
     }
     // The key that started this, still held, doesn't count.
     keys::scan(&mut s.keys);

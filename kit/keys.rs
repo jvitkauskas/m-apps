@@ -65,9 +65,31 @@ struct State {
     smk: bool,
     last_piano: u32,
     last_buttons: u32,
+    knobs: bool,
+    contacts: [u8; 2],
+    raw_buttons: u32,
+    raw_piano: u32,
+    held_buttons: u32,
+    held_piano: u32,
+    queued_buttons: u32,
+    queued_piano: u32,
+    dec: [crate::encoders::Decoder; 2],
 }
 
-static STATE: Global<State> = Global::new(State { smk: false, last_piano: 0, last_buttons: 0 });
+static STATE: Global<State> = Global::new(State {
+    smk: false,
+    last_piano: 0,
+    last_buttons: 0,
+    knobs: false,
+    contacts: [0; 2],
+    raw_buttons: 0,
+    raw_piano: 0,
+    held_buttons: 0,
+    held_piano: 0,
+    queued_buttons: 0,
+    queued_piano: 0,
+    dec: [crate::encoders::Decoder::NEW; 2],
+});
 
 fn smk() -> bool {
     // Safety: read only for a moment.
@@ -109,9 +131,25 @@ pub fn init(smk: bool) {
 fn read_matrix() -> (u32, u32) {
     let (mut piano, mut buttons) = (0, 0);
     if !smk() {
+        let enabled = unsafe { STATE.get() }.knobs;
+        let mut contacts = [0u8; 2];
         for p in 0..FM_COLUMNS as u32 {
             shift(0xffff ^ 1 << p ^ if p < 2 { 1 << (11 + p) } else { 0 });
             hal_delay_us(SETTLE_US);
+            if enabled {
+                if p == 2 && !gpio_read(PA, 0) {
+                    contacts[0] |= 1;
+                }
+                if p == 3 && !gpio_read(PA, 0) {
+                    contacts[0] |= 2;
+                }
+                if p == 0 && !gpio_read(1, 7) {
+                    contacts[1] |= 1;
+                }
+                if p == 1 && !gpio_read(1, 7) {
+                    contacts[1] |= 2;
+                }
+            }
             for (r, &pin) in FM_ROWS.iter().enumerate() {
                 let id = FM_MAP[r][p as usize];
                 if id == NONE || gpio_read(PA, pin) {
@@ -127,13 +165,22 @@ fn read_matrix() -> (u32, u32) {
                 }
             }
         }
+        unsafe { STATE.get() }.contacts = contacts;
         shift(0xffff);
         return (piano, buttons);
     }
     let mut cells = [0u8; SMK_COLUMNS];
     for (p, cell) in cells.iter_mut().enumerate() {
         let c = ((p + SMK_COLUMNS - 1) % SMK_COLUMNS) as u32;
-        shift((0xffff_0000 ^ if c < 8 { 0x0100_0000 << c } else { 0x0001_0000 << (c - 8) }) | 0xffff);
+        shift(
+            (0xffff_0000
+                ^ if c < 8 {
+                    0x0100_0000 << c
+                } else {
+                    0x0001_0000 << (c - 8)
+                })
+                | 0xffff,
+        );
         hal_delay_us(SETTLE_US);
         for (r, &(port, pin)) in SMK_ROWS.iter().enumerate() {
             if !gpio_read(port, pin) {
@@ -159,6 +206,15 @@ fn read_matrix() -> (u32, u32) {
 /// One scan of the matrix, about 0.3 ms. Call it every few ms: a press counts after two scans closed, a release after
 /// two open.
 pub fn scan(k: &mut Keys) {
+    if unsafe { STATE.get() }.knobs {
+        let s = unsafe { STATE.get() };
+        k.buttons = s.held_buttons;
+        k.piano = s.held_piano;
+        k.buttons_pressed = core::mem::take(&mut s.queued_buttons);
+        k.piano_pressed = core::mem::take(&mut s.queued_piano);
+        return;
+    }
+
     let (piano, buttons) = read_matrix();
     let s = unsafe { STATE.get() };
     // Two scans the same, either way.
@@ -170,4 +226,36 @@ pub fn scan(k: &mut Keys) {
     k.buttons_pressed = buttons_now & !k.buttons;
     k.piano = piano_now;
     k.buttons = buttons_now;
+}
+
+/// FM-1 only. Opt-in: Algorithm (index 0) and Preset (index 1), clockwise positive.
+pub fn enable_knobs() {
+    gpio_input(PA, 0, true, false);
+    gpio_input(1, 7, true, false);
+    let s = unsafe { STATE.get() };
+    s.knobs = true;
+    s.dec = [crate::encoders::Decoder::NEW; 2];
+}
+/// Sample frequently (roughly 1 kHz); never consumes queued detents.
+pub fn poll_knobs(now_ms: u32) {
+    if !unsafe { STATE.get() }.knobs {
+        return;
+    }
+    let (piano, buttons) = read_matrix();
+    let s = unsafe { STATE.get() };
+    let bp = (s.held_buttons & (buttons | s.raw_buttons)) | (buttons & s.raw_buttons);
+    let pp = (s.held_piano & (piano | s.raw_piano)) | (piano & s.raw_piano);
+    s.queued_buttons |= bp & !s.held_buttons;
+    s.queued_piano |= pp & !s.held_piano;
+    s.held_buttons = bp;
+    s.held_piano = pp;
+    s.raw_buttons = buttons;
+    s.raw_piano = piano;
+    for (i, d) in s.dec.iter_mut().enumerate() {
+        d.sample(s.contacts[i] & 1 != 0, s.contacts[i] & 2 != 0, now_ms);
+    }
+}
+pub fn take_knobs() -> [i16; 2] {
+    let s = unsafe { STATE.get() };
+    [s.dec[0].take(), s.dec[1].take()]
 }

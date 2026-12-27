@@ -1,0 +1,3 @@
+name=M-Deck
+about=Browse, download, update and install firmware
+version=0.7.0-dev

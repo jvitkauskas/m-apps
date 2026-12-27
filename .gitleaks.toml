@@ -1,0 +1,11 @@
+# Keep default credential rules. Only the two reviewed upstream HMAC fixture
+# descriptions are exempted, in this exact test file; runtime code is scanned.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "BearSSL public HMAC known-answer test description"
+condition = "AND"
+paths = ['third_party/bearssl-0\.6/test/test_crypto\.c$']
+regexTarget = "line"
+regexes = ['Test Using Larger Than Block-Size Key - Hash Key First']

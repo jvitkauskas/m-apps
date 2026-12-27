@@ -126,7 +126,7 @@ struct Listing {
 }
 
 /// The apps in /MBOOT/APPS, then their icons into the cache while there's room.
-fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Error>, Listing) {
+fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32, board: u32) -> (Option<Error>, Listing) {
     let mut listing = Listing { count: 0, more: false, card_ok: false };
     card::open(lsb_mhz);
     let sectors = card::start_card(lsb_mhz);
@@ -135,7 +135,7 @@ fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Er
     if listing.card_ok {
         card::fast(lsb_mhz);
         let mut more = false;
-        error = find_apps(volume, sectors, w.catalog, &mut more).err();
+        error = find_apps(volume, sectors, w.catalog, &mut more, board).err();
         if error.is_none() {
             listing.count = w.catalog.count;
             listing.more = more;
@@ -163,12 +163,12 @@ fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Er
     (error, listing)
 }
 
-fn find_apps(volume: &mut Volume, sectors: u32, catalog: &mut Catalog, more: &mut bool) -> Result<(), Error> {
+fn find_apps(volume: &mut Volume, sectors: u32, catalog: &mut Catalog, more: &mut bool, board: u32) -> Result<(), Error> {
     volume.mount(sectors)?;
     let mut folder = volume.root();
     volume.folder(&mut folder, b"MBOOT      ", "NO /MBOOT/APPS")?;
     volume.folder(&mut folder, b"APPS       ", "NO /MBOOT/APPS")?;
-    catalog::read(volume, folder, catalog, more)
+    catalog::read(volume, folder, catalog, more, board)
 }
 
 // ---- drawing ----
@@ -397,6 +397,8 @@ struct State {
     first: u32,
     note: Option<Line>,
     last_run: [u8; 8],
+    slots_handoff:bool,
+    browser_handoff:bool,
     keys: Keys,
 }
 
@@ -415,11 +417,19 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
     let Work { layer, strip, catalog, icon_at, icon_size, icon_cache, icon_rgba } = w;
     let scene = Scene::new(layer, T4_CNT.read());
     let mut lists = Lists { catalog, icon_at, icon_size, icon_cache };
-    let (error, listing) = read_list(volume, &mut lists, lsb_mhz);
+    let (error, listing) = read_list(volume, &mut lists, lsb_mhz, st.board);
     if let Some(e) = error {
         log!("list: ", e);
     }
     log!(listing.count as u32, " apps", if listing.more { ", and more" } else { "" });
+    if st.slots_handoff {
+        st.slots_handoff=false;
+        if error.is_none(){if let Some(a)=lists.catalog.apps[..listing.count].iter().find(|a|a.id==*b"SLOTS   "){return Choice::App(*a)}}
+    }
+    if st.browser_handoff {
+        st.browser_handoff=false;
+        if error.is_none(){if let Some(a)=lists.catalog.apps[..listing.count].iter().find(|a|a.id==*b"FWHUB   "){return Choice::App(*a)}}
+    }
     let mut count = listing.count as u32;
     // The folder can have changed, as the app may have been what changed it.
     st.selection = st.selection.min(count);
@@ -523,6 +533,8 @@ fn main(lsb_mhz: u32) -> i32 {
         first: 0,
         note: None,
         last_run: [0; 8],
+        slots_handoff:false,
+        browser_handoff:false,
         keys: Keys { held: 0, last_read: 0, repeat_ms: 0, held_since: 0, script_at: 0, script_last: T4_CNT.read() },
     };
     st.board = app::board();
@@ -581,7 +593,9 @@ fn main(lsb_mhz: u32) -> i32 {
             st.keys.held_since = T4_CNT.read();
             st.keys.script_last = T4_CNT.read();
         }
-        if result != 0 {
+        if result==kit::fwrequest::RETURN_TO_SLOTS && a.id==*b"FWHUB   " {st.slots_handoff=true;}
+        else if result==kit::fwrequest::RETURN_TO_BROWSER && a.id==*b"SLOTS   " {st.browser_handoff=true;}
+        else if result != 0 {
             st.note = Some(describe_result(name, result));
         }
     }
