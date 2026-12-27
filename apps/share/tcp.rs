@@ -95,7 +95,11 @@ pub enum State {
     LastAck,
 }
 
-pub struct Conn<const R: usize = RXB, const T: usize = TXB> {
+/// A connection's ring: an array of its own, or bytes lent to it. A power of two.
+pub trait Ring: AsRef<[u8]> + AsMut<[u8]> {}
+impl<B: AsRef<[u8]> + AsMut<[u8]>> Ring for B {}
+
+pub struct Conn<R: Ring = [u8; RXB], T: Ring = [u8; TXB]> {
     pub state: State,
     ack_due: bool,
     fin_queued: bool,
@@ -128,26 +132,31 @@ pub struct Conn<const R: usize = RXB, const T: usize = TXB> {
     rx_len: u32,
     tx_head: u32,
     tx_len: u32,
-    rx: [u8; R],
-    tx: [u8; T],
+    rx: R,
+    tx: T,
 }
 
-impl<const R: usize, const T: usize> Conn<R, T> {
-    const RXM: u32 = R as u32 - 1;
-    const TXM: u32 = T as u32 - 1;
-
-    const fn new() -> Self {
-        const { assert!(R.is_power_of_two() && T.is_power_of_two() && R <= 65535 * 2) };
+impl<R: Ring, T: Ring> Conn<R, T> {
+    const fn over(rx: R, tx: T) -> Self {
         Conn {
             state: State::Free, ack_due: false, fin_queued: false, retries: 0, dupacks: 0, ts_ok: false,
             sack_ok: false, rto_on: false, rport: 0, mss: 0, rip: 0, num: 0, iss: 0, snd_una: 0, snd_nxt: 0,
             snd_max: 0, snd_wnd: 0, fin_seq: 0, rcv_nxt: 0, adv: 0, ts_recent: 0, ooo_l: 0, ooo_r: 0, rto_ms: 0, rto_first: 0,
-            rto_at: 0, heard: 0, rx_head: 0, rx_len: 0, tx_head: 0, tx_len: 0, rx: [0; R], tx: [0; T],
+            rto_at: 0, heard: 0, rx_head: 0, rx_len: 0, tx_head: 0, tx_len: 0, rx, tx,
         }
     }
 
+    /// The rings' sizes.
+    fn rxb(&self) -> u32 {
+        self.rx.as_ref().len() as u32
+    }
+
+    fn txb(&self) -> u32 {
+        self.tx.as_ref().len() as u32
+    }
+
     fn wnd(&self) -> u32 {
-        (R as u32 - self.rx_len).min(0xFFFF)
+        (self.rxb() - self.rx_len).min(0xFFFF)
     }
 
     fn arm(&mut self, ms: u32) {
@@ -198,7 +207,7 @@ pub struct Stats {
     pub evicted: u32,
 }
 
-pub struct Tcp<const N: usize = CONNS, const R: usize = RXB, const T: usize = TXB> {
+pub struct Tcp<const N: usize = CONNS, R: Ring = [u8; RXB], T: Ring = [u8; TXB]> {
     /// The port listened on, or connected from (0: none).
     pub port: u16,
     /// Connections are opened from the port, not taken.
@@ -228,14 +237,29 @@ struct Seg {
     syn_opts: bool,
 }
 
-impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
+impl<const N: usize, const R: usize, const T: usize> Tcp<N, [u8; R], [u8; T]> {
     /// All zeros: a static of it takes no room in the app's file.
     pub const fn new() -> Self {
+        const { assert!(R.is_power_of_two() && T.is_power_of_two() && R <= 65535 * 2) };
+        Tcp::with([const { Conn::over([0; R], [0; T]) }; N])
+    }
+}
+
+impl<'a> Tcp<1, &'a mut [u8], &'a mut [u8]> {
+    /// One connection, with these as its rings.
+    pub fn lent(rx: &'a mut [u8], tx: &'a mut [u8]) -> Self {
+        assert!(rx.len().is_power_of_two() && tx.len().is_power_of_two() && rx.len() <= 65535 * 2);
+        Tcp::with([Conn::over(rx, tx)])
+    }
+}
+
+impl<const N: usize, R: Ring, T: Ring> Tcp<N, R, T> {
+    const fn with(c: [Conn<R, T>; N]) -> Self {
         Tcp {
             port: 0, active: false, mss_in: 0, mss_out: 0, ip: 0, num: 0, ms: 0, rand: None,
             st: Stats { seg_in: 0, seg_out: 0, bytes_in: 0, bytes_out: 0, retransmits: 0, timeouts: 0, fast: 0,
                 dropped_order: 0, held: 0, bad_sum: 0, resets_out: 0, evicted: 0 },
-            c: [const { Conn::new() }; N],
+            c,
         }
     }
 
@@ -298,11 +322,11 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
         if len != 0
             && let Some(c) = conn
         {
-            let at = (c.tx_head + off) & Conn::<R, T>::TXM;
-            let first = (T as u32 - at).min(len);
+            let at = (c.tx_head + off) & (c.txb() - 1);
+            let first = (c.txb() - at).min(len);
             let d = hl as usize;
-            copy(&mut p[d..d + first as usize], &c.tx[at as usize..(at + first) as usize]);
-            copy(&mut p[d + first as usize..d + len as usize], &c.tx[..(len - first) as usize]);
+            copy(&mut p[d..d + first as usize], &c.tx.as_ref()[at as usize..(at + first) as usize]);
+            copy(&mut p[d + first as usize..d + len as usize], &c.tx.as_ref()[..(len - first) as usize]);
         }
         let sum = tcp_sum(ip, s.rip, &p[..(hl + len) as usize]);
         wr16(&mut p[16..], !sum & 0xFFFF);
@@ -563,7 +587,7 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
             let acked = ack.wrapping_sub(c.snd_una);
             let d = acked.min(c.tx_len);
             let fin_acked = c.fin_queued && sgt(ack, c.fin_seq);
-            c.tx_head = (c.tx_head + d) & Conn::<R, T>::TXM;
+            c.tx_head = (c.tx_head + d) & (c.txb() - 1);
             c.tx_len -= d;
             c.snd_una = ack;
             if slt(c.snd_nxt, c.snd_una) {
@@ -612,7 +636,7 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
         if off < 0 {
             // beyond a gap: kept in the ring's free part, as one block
             let gap = off.unsigned_abs();
-            let room = R as u32 - c.rx_len;
+            let room = c.rxb() - c.rx_len;
             if gap >= room || dlen == 0 {
                 self.st.dropped_order += 1;
                 return;
@@ -623,10 +647,10 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
                 self.st.dropped_order += 1; // a second block: not kept (the sender sends it again)
                 return;
             }
-            let at = (c.rx_head + c.rx_len + gap) & Conn::<R, T>::RXM;
-            let first = (R as u32 - at).min(take);
-            copy(&mut c.rx[at as usize..(at + first) as usize], &data[..first as usize]);
-            copy(&mut c.rx[..(take - first) as usize], &data[first as usize..take as usize]);
+            let at = (c.rx_head + c.rx_len + gap) & (c.rxb() - 1);
+            let first = (c.rxb() - at).min(take);
+            copy(&mut c.rx.as_mut()[at as usize..(at + first) as usize], &data[..first as usize]);
+            copy(&mut c.rx.as_mut()[..(take - first) as usize], &data[first as usize..take as usize]);
             if c.ooo_l == c.ooo_r {
                 (c.ooo_l, c.ooo_r) = (l, r);
             } else {
@@ -644,13 +668,13 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
         if off > dlen {
             return;
         }
-        let take = (dlen - off).min(R as u32 - c.rx_len);
+        let take = (dlen - off).min(c.rxb() - c.rx_len);
         if take != 0 {
-            let at = (c.rx_head + c.rx_len) & Conn::<R, T>::RXM;
-            let first = (R as u32 - at).min(take);
+            let at = (c.rx_head + c.rx_len) & (c.rxb() - 1);
+            let first = (c.rxb() - at).min(take);
             let src_ = &data[off as usize..(off + take) as usize];
-            copy(&mut c.rx[at as usize..(at + first) as usize], &src_[..first as usize]);
-            copy(&mut c.rx[..(take - first) as usize], &src_[first as usize..]);
+            copy(&mut c.rx.as_mut()[at as usize..(at + first) as usize], &src_[..first as usize]);
+            copy(&mut c.rx.as_mut()[..(take - first) as usize], &src_[first as usize..]);
             c.rx_len += take;
             c.rcv_nxt = c.rcv_nxt.wrapping_add(take);
             self.st.bytes_in = self.st.bytes_in.wrapping_add(take);
@@ -835,10 +859,10 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
             return 0;
         }
         let n = to.len().min(c.rx_len as usize - off);
-        let at = ((c.rx_head as usize) + off) & Conn::<R, T>::RXM as usize;
-        let first = (R - at).min(n);
-        copy(&mut to[..first], &c.rx[at..at + first]);
-        copy(&mut to[first..n], &c.rx[..n - first]);
+        let at = ((c.rx_head as usize) + off) & (c.rxb() - 1) as usize;
+        let first = (c.rxb() as usize - at).min(n);
+        copy(&mut to[..first], &c.rx.as_ref()[at..at + first]);
+        copy(&mut to[first..n], &c.rx.as_ref()[..n - first]);
         n
     }
 
@@ -850,10 +874,10 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
             return;
         }
         let n = (n as u32).min(c.rx_len);
-        c.rx_head = (c.rx_head + n) & Conn::<R, T>::RXM;
+        c.rx_head = (c.rx_head + n) & (c.rxb() - 1);
         c.rx_len -= n;
         let was = if sgt(c.adv, c.rcv_nxt) { c.adv.wrapping_sub(c.rcv_nxt) } else { 0 };
-        if c.wnd() >= was + mss_in.min(R as u32 / 2) {
+        if c.wnd() >= was + mss_in.min(c.rxb() / 2) {
             c.ack_due = true; // the window opened by a segment or more: say so
         }
     }
@@ -870,7 +894,7 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
         if c.fin_queued || !matches!(c.state, State::Established | State::CloseWait) {
             return 0;
         }
-        T - c.tx_len as usize
+        (c.txb() - c.tx_len) as usize
     }
 
     /// Bytes into the send ring: how many fit.
@@ -880,10 +904,10 @@ impl<const N: usize, const R: usize, const T: usize> Tcp<N, R, T> {
         if n == 0 {
             return 0;
         }
-        let at = ((c.tx_head + c.tx_len) & Conn::<R, T>::TXM) as usize;
-        let first = (T - at).min(n);
-        copy(&mut c.tx[at..at + first], &from[..first]);
-        copy(&mut c.tx[..n - first], &from[first..n]);
+        let at = ((c.tx_head + c.tx_len) & (c.txb() - 1)) as usize;
+        let first = (c.txb() as usize - at).min(n);
+        copy(&mut c.tx.as_mut()[at..at + first], &from[..first]);
+        copy(&mut c.tx.as_mut()[..n - first], &from[first..n]);
         c.tx_len += n as u32;
         n
     }
