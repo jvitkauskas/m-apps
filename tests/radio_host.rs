@@ -1,24 +1,48 @@
 // SPDX-License-Identifier: MIT
-//! Radio on the computer: `check` tries dns.rs and http.rs; `play URL SECONDS [OUT.WAV]` plays a station over this
-//! computer's network, through the app's own http, https and decoder, and says what came.
+//! Radio on the computer: `check` tries dns.rs, http.rs, list.rs and tcp.rs; `app IMAGE OUT WORK` works the app by its
+//! keys on a card image, and keeps the pictures of its screens in OUT; `list FILE` reads an answer of
+//! radio-browser.info's; `play URL SECONDS [OUT.WAV]` plays a station over this computer's network, through the app's own
+//! http, https and decoder, and says what came.
 #![allow(dead_code)]
+#[path = "../apps/radio/browse.rs"]
+mod browse;
 #[path = "../apps/radio/dns.rs"]
 mod dns;
+#[path = "../apps/radio/favorites.rs"]
+mod favorites;
 #[path = "../apps/radio/fetch.rs"]
 mod fetch;
 #[path = "../apps/radio/http.rs"]
 mod http;
+#[path = "../apps/radio/list.rs"]
+mod list;
+#[path = "../apps/radio/look.rs"]
+mod look;
 #[path = "../apps/mp3/minimp3.rs"]
 mod minimp3;
+#[path = "../apps/radio/out.rs"]
+mod out;
 #[path = "../apps/radio/play.rs"]
 mod play;
-#[path = "../apps/mp3/sound.rs"]
-mod sound;
+#[path = "../apps/radio/record.rs"]
+mod record;
 #[path = "../apps/share/tcp.rs"]
 mod tcp;
+#[path = "../apps/files/text.rs"]
+mod text;
 #[path = "../apps/radio/tls.rs"]
 mod tls;
+#[path = "../apps/radio/words.rs"]
+mod words;
 
+use browse::{Browser, Input, Status, Want};
+use favorites::Favorites;
+use kit::canvas::{Canvas, N};
+use kit::fat::files::Files;
+use list::{Got, List, Reader, Reads};
+use look::{Look, Model};
+use std::process::Command;
+use std::sync::Mutex;
 use fetch::{Fetch, Phase, Pipe};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -60,11 +84,7 @@ fn play(url: &str, seconds: f32, out: Option<&str>) -> Result<String, String> {
     let f = boxed(Fetch::new());
     // Safety: once.
     let mut tls = unsafe { tls::Tls::claim(boxed([0; tls::BUFFER])) };
-    let sound = sound::Sound {
-        audio: None, ring: boxed([[0; 2]; sound::RING as usize]), head: 0, tail: 0, muted: false, primed: false,
-        short_halves: 0, gain: None,
-    };
-    let mut player = play::Player::new(sound, boxed(minimp3::Mp3Dec::new()), boxed([0; minimp3::MAX_SAMPLES_PER_FRAME]),
+    let mut player = play::Player::new(boxed(minimp3::Mp3Dec::new()), boxed([0; minimp3::MAX_SAMPLES_PER_FRAME]),
         boxed([0; play::INPUT]));
     player.clear();
     let began = Instant::now();
@@ -85,11 +105,8 @@ fn play(url: &str, seconds: f32, out: Option<&str>) -> Result<String, String> {
                 Phase::Failed(why) => return Err(format!("{why} (status {}, TLS {})", f.head.status(), f.tls_error)),
                 Phase::Elsewhere => break,
                 Phase::Playing => {
-                    let more = player.turn(&mut |b, _| f.sound(&mut pipe, &mut tls, b, &mut || {}));
-                    while player.sound.level() != 0 {
-                        pcm.extend(player.sound.ring[(player.sound.tail % sound::RING) as usize]);
-                        player.sound.tail = player.sound.tail.wrapping_add(1);
-                    }
+                    let more = player.turn(&mut |b| f.sound(&mut pipe, &mut tls, b));
+                    out::heard(&mut pcm);
                     if pcm.len() as f32 >= seconds * 88200.0 || !more && f.ended(&pipe, &tls) {
                         if let Some(out) = out {
                             let n = (pcm.len() * 2) as u32;
@@ -234,7 +251,7 @@ fn connects(way: u32, lose: u32) {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         seed >> 16
     };
-    let mut a: Box<tcp::Tcp<1, 32768, 2048>> = Box::new(tcp::Tcp::new());
+    let mut a: Box<tcp::Tcp<1, [u8; 32768], [u8; 2048]>> = Box::new(tcp::Tcp::new());
     let mut b: Box<tcp::Tcp> = Box::new(tcp::Tcp::new());
     a.listen(0, 1460, 1460);
     b.listen(80, 1460, 1460);
@@ -301,7 +318,7 @@ fn connects(way: u32, lose: u32) {
 /// Refused, and never answered.
 fn refused() {
     let mut air = Air { room: [0; 1480], sent: Vec::new() };
-    let mut a: Box<tcp::Tcp<1, 32768, 2048>> = Box::new(tcp::Tcp::new());
+    let mut a: Box<tcp::Tcp<1, [u8; 32768], [u8; 2048]>> = Box::new(tcp::Tcp::new());
     let mut b: Box<tcp::Tcp> = Box::new(tcp::Tcp::new());
     a.listen(0, 1460, 1460);
     b.listen(81, 1460, 1460);
@@ -329,21 +346,496 @@ fn refused() {
     println!("tcp refused, unanswered: OK");
 }
 
+// ---- the lists ----
+
+/// Reads an answer in pieces of a size.
+fn read(answer: &[u8], reads: Reads, from: u32, list: &mut List) -> Got {
+    let mut r = Reader::new();
+    r.start(reads, from, list);
+    for &c in answer {
+        match r.feed(c, list) {
+            Got::More => {}
+            got => return got,
+        }
+    }
+    Got::More
+}
+
+fn names(list: &List) -> Vec<String> {
+    (0..list.count).map(|i| String::from_utf8(list.get(i).unwrap().name.to_vec()).unwrap()).collect()
+}
+
+const HEAD: &str = "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n";
+
+fn station(name: &str, url: &str, country: (&str, &str), kbps: u32, more: &str) -> String {
+    format!("{{\"changeuuid\":\"x\",\"serveruuid\":null,\"name\":\"{name}\",\"url\":\"http://no/\",\"url_resolved\":\"{url}\",\
+        \"tags\":\"a,b\",\"country\":\"{}\",\"countrycode\":\"{}\",\"codec\":\"MP3\",\"bitrate\":{kbps},\"hls\":0,\"geo_lat\":-1.5e3{more},\
+        \"has_extended_info\":true}}", country.0, country.1)
+}
+
+const US: (&str, &str) = ("The United States Of America", "US");
+const FR: (&str, &str) = ("France", "FR");
+
+fn stations() -> String {
+    let all = [
+        station("Classic Vinyl HD", "https://icecast.walmradio.com:8443/classic", US, 320, ""),
+        station("\\t__101 SMOOTH  JAZZ__", "http://jazz.example/a?b=1&c=2", US, 192, ""),
+        station("101 again", "http://jazz.example/a?b=1&c=2", US, 192, ""),
+        station("Radio \\\"\\u00c9t\\u00e9\\\" \\/ Été", "http://ete.example/live", FR, 128000, ""),
+        station("Ραδιόφωνο", "http://greek.example:8000/x", ("Greece", "GR"), 128, ""),
+        station("A stream in pieces", "http://hls.example/x", FR, 64, ",\"hls\":1"),
+        station("Too long", &format!("http://long.example/{}", "x".repeat(260)), FR, 64, ""),
+        station("No address", "", FR, 64, ""),
+        station("SWR3", "https://swr.example/swr3/mp3/128", ("Germany", "DE"), 0, ""),
+    ];
+    format!("{HEAD}[{}]", all.join(","))
+}
+
+fn lists() {
+    let mut l = Box::new(List::new());
+    assert_eq!(read(stations().as_bytes(), Reads::Stations, 0, &mut l), Got::Done);
+    assert_eq!(names(&l), ["Classic Vinyl HD", "101 SMOOTH JAZZ", "Radio \"Ete\" / Ete", "greek.example", "SWR3"]);
+    let i = l.get(0).unwrap();
+    assert!(i.url == b"https://icecast.walmradio.com:8443/classic" && i.place == b"United States" && i.kbps == 320);
+    let i = l.get(2).unwrap();
+    assert!(i.kbps == 128 && i.place == b"France" && l.get(5).is_none() && l.more.is_none());
+
+    // More than there's room for, and as many as were asked for.
+    let long = "y".repeat(180);
+    let all: Vec<String> = (0..60).map(|i| station(&format!("Station {i}"), &format!("http://h{i}/{long}"), FR, 128, "")).collect();
+    assert_eq!(read(format!("{HEAD}[{}]", all.join(",")).as_bytes(), Reads::Stations, 120, &mut l), Got::Done);
+    assert!(l.count > 20 && l.count < 40 && l.more == Some(120 + l.count as u32), "{} {:?}", l.count, l.more);
+    let all: Vec<String> = (0..60).map(|i| station(&format!("Station {i}"), &format!("http://h{i}/"), FR, 128, "")).collect();
+    let text = format!("{HEAD}[{}]", all.join(","));
+    assert_eq!(read(text.as_bytes(), Reads::Stations, 60, &mut l), Got::Done);
+    assert!(l.count == 60 && l.more == Some(120));
+    for cut in (0..text.len()).step_by(97) {
+        assert_eq!(read(&text.as_bytes()[..cut], Reads::Stations, 0, &mut l), Got::More);
+    }
+
+    let c = |name: &str, code: &str| format!("{{\"name\":\"{name}\",\"iso_3166_1\":\"{code}\",\"stationcount\":6}}");
+    let all = [c("Andorra", "AD"), c("The United Arab Emirates", "AE"), c("Afghanistan", "AF"), c("", ""),
+        c("The United Kingdom Of Great Britain And Northern Ireland", "GB"), c("C\\u00f4te Divoire", "CI")];
+    assert_eq!(read(format!("{HEAD}[{}]", all.join(",")).as_bytes(), Reads::Countries, 0, &mut l), Got::Done);
+    assert_eq!(names(&l), ["Afghanistan", "Andorra", "Cote Divoire", "United Arab Emirates", "United Kingdom"]);
+    assert_eq!(l.get(4).unwrap().url, b"GB");
+
+    assert_eq!(read(format!("{HEAD}[]").as_bytes(), Reads::Stations, 0, &mut l), Got::Done);
+    assert_eq!(l.count, 0);
+    for bad in ["HTTP/1.1 502 Bad Gateway\r\n\r\n[]", "SSH-2.0\r\n\r\n", &format!("{HEAD}<html>")] {
+        assert!(matches!(read(bad.as_bytes(), Reads::Stations, 0, &mut l), Got::Failed(_)), "{bad}");
+    }
+    // Nothing in what a server sends may crash it.
+    let mut x = 99u32;
+    for _ in 0..400 {
+        let mut t = stations().into_bytes();
+        for _ in 0..6 {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            let at = (x >> 8) as usize % t.len();
+            t[at] = b"\"\\{}[],:u\xff0"[(x >> 4) as usize % 11];
+        }
+        let _ = read(&t, Reads::Stations, 0, &mut l);
+        (0..l.count).for_each(|i| assert!(l.get(i).is_some()));
+    }
+    println!("lists OK");
+}
+
+// ---- the app, on a card ----
+
+static IMAGE: Mutex<(usize, usize)> = Mutex::new((0, 0));
+
+fn image() -> &'static mut [u8] {
+    let (at, n) = *IMAGE.lock().unwrap();
+    // Safety: leaked by attach(), and this program has one thread.
+    unsafe { std::slice::from_raw_parts_mut(at as *mut u8, n) }
+}
+
+fn attach(bytes: Vec<u8>) {
+    let b: &'static mut [u8] = bytes.leak();
+    *IMAGE.lock().unwrap() = (b.as_mut_ptr() as usize, b.len());
+    kit::card::attach(b);
+}
+
+fn fsck(work: &str) {
+    std::fs::write(work, &*image()).unwrap();
+    let out = Command::new("fsck.fat").args(["-n", work]).output().unwrap();
+    assert!(out.status.success(), "fsck: {}", String::from_utf8_lossy(&out.stdout));
+}
+
+fn whole(files: &mut Files, path: &str) -> Vec<u8> {
+    let mut b = vec![0; files.info(path).unwrap().size as usize];
+    assert_eq!(files.read(path, 0, &mut b).unwrap(), b.len());
+    b
+}
+
+struct Screen {
+    canvas: Box<Canvas<16>>,
+    look: Look,
+    fb: Vec<u16>,
+    out: String,
+    shots: u32,
+}
+
+impl Screen {
+    /// Draws what changed, as the unit would, and checks that it's the same as drawing it all.
+    fn draw(&mut self, m: &Model) {
+        self.look.pieces(&mut self.canvas, m, &mut self.fb);
+        let mut fresh = vec![0u16; N * N];
+        Look::new().pieces(&mut Canvas::<16>::new(), m, &mut fresh);
+        if self.fb != fresh {
+            let at = (0..N * N).find(|&i| self.fb[i] != fresh[i]).unwrap();
+            self.save("wrong", &self.fb);
+            self.save("right", &fresh);
+            panic!("the screen has something old at {}, {}", at % N, at / N);
+        }
+    }
+
+    fn save(&self, name: &str, fb: &[u16]) {
+        let mut out = b"P6 240 240 255\n".to_vec();
+        for &p in fb {
+            out.extend([((p >> 11) << 3 | p >> 13) as u8, ((p >> 5 & 63) << 2 | p >> 9 & 3) as u8, ((p & 31) << 3 | (p & 31) >> 2) as u8]);
+        }
+        std::fs::write(format!("{}/{name}.ppm", self.out), out).unwrap();
+    }
+}
+
+/// The app with main.rs's part played: what it's asked to do is done at once.
+struct App {
+    b: Browser<'static>,
+    files: Box<Files>,
+    s: Screen,
+    m: Box<Model>,
+    st: Status<'static>,
+    /// What an Ask gets, and the last one's path.
+    answer: String,
+    asked: String,
+    hold: bool,
+    work: String,
+}
+
+impl App {
+    fn tick(&mut self, i: Input) -> Want {
+        let i = Input { ms: 12, ..i };
+        let mut want = self.b.tick(&i, &self.st);
+        let first = want;
+        loop {
+            match want {
+                Want::Ask(reads) => {
+                    let mut t = http::Text::new();
+                    self.b.request(&mut t);
+                    self.asked = String::from_utf8(t.bytes().to_vec()).unwrap();
+                    if !self.hold {
+                        self.give(reads);
+                    }
+                }
+                Want::Favorites => {
+                    let r = self.b.favorites.read(&mut self.files, Some(self.b.list)).map_err(|_| "The card failed");
+                    self.b.loaded(r);
+                }
+                Want::Favorite(add) => {
+                    let r = self.b.favorite_on(&mut self.files, add).map_err(|_| "The card failed");
+                    want = self.b.faved(add, r);
+                    continue;
+                }
+                Want::Listen => (self.st.on, self.st.playing, self.st.words) = (true, true, "Playing"),
+                Want::Stop => (self.st.on, self.st.playing, self.st.words) = (false, false, "Stopped"),
+                _ => {}
+            }
+            break;
+        }
+        self.b.model(&mut self.m, &self.st);
+        self.s.draw(&self.m);
+        first
+    }
+
+    fn give(&mut self, reads: Reads) {
+        let from = self.b.from();
+        let r = match read(self.answer.as_bytes(), reads, from, self.b.list) {
+            Got::Done => Ok(()),
+            Got::Failed(e) => Err(e),
+            Got::More => Err("The list broke off"),
+        };
+        self.b.loaded(r);
+    }
+
+    fn play(&mut self) -> Want {
+        let a = self.tick(Input { play: true, play_ms: 1, ..Input::default() });
+        let b = self.tick(Input { play_up: true, ..Input::default() });
+        if a == Want::Nothing { b } else { a }
+    }
+
+    fn hold(&mut self) -> Want {
+        self.tick(Input { play: true, play_ms: 1, ..Input::default() });
+        let w = self.tick(Input { play_ms: 700, ..Input::default() });
+        assert_eq!(self.tick(Input { play_ms: 1200, ..Input::default() }), Want::Nothing);
+        assert_eq!(self.tick(Input { play_up: true, ..Input::default() }), Want::Nothing);
+        w
+    }
+
+    fn turn(&mut self, clicks: i32) -> Want {
+        self.tick(Input { clicks, ..Input::default() })
+    }
+
+    fn back(&mut self) -> Want {
+        self.tick(Input { back: true, ..Input::default() })
+    }
+
+    fn shot(&mut self, name: &str) {
+        self.s.shots += 1;
+        self.s.save(&format!("{:02}-{name}", self.s.shots), &self.s.fb);
+    }
+
+    fn title(&self) -> &str {
+        self.m.title.as_str()
+    }
+
+    fn rows(&self) -> Vec<&str> {
+        self.m.rows.iter().flatten().map(|r| r.name.as_str()).collect()
+    }
+}
+
+fn app(card: &str, out: &str, work: &str) {
+    attach(std::fs::read(card).unwrap());
+    let mut files = Box::new(Files::new());
+    files.mount((image().len() / 512) as u32).unwrap();
+    let fav = boxed(Favorites::new());
+    fav.read(&mut files, None).unwrap();
+    assert_eq!(fav.count, 0);
+    let mut a = App {
+        b: Browser::new(boxed(List::new()), fav, false),
+        files,
+        s: Screen { canvas: Box::new(Canvas::new()), look: Look::new(), fb: vec![0; N * N], out: out.into(), shots: 0 },
+        m: Box::new(Model::new()),
+        st: Status { on: false, playing: false, words: "Stopped", bad: false, title: b"", kbps: 0, recording: None },
+        answer: stations(),
+        asked: String::new(),
+        hold: false,
+        work: work.into(),
+    };
+    a.tick(Input::default());
+    assert_eq!(a.rows(), ["Favorites", "Popular", "Countries", "Genres", "Search"]);
+    a.shot("home");
+    a.play();
+    assert!(a.title() == "Favorites" && a.rows().is_empty());
+    a.shot("no-favorites");
+    a.back();
+
+    // Popular, waited for, failing, and there.
+    a.turn(1);
+    a.hold = true;
+    a.play();
+    assert_eq!(a.asked, "/json/stations/search?codec=MP3&hidebroken=true&order=clickcount&reverse=true&limit=60&offset=0");
+    assert!(a.b.loading());
+    a.shot("waiting");
+    a.back();
+    assert!(!a.b.loading() && a.title() == "Radio");
+    a.hold = false;
+    let good = std::mem::replace(&mut a.answer, "HTTP/1.0 500 No\r\n\r\n".into());
+    a.play();
+    assert!(a.rows().is_empty());
+    a.shot("failed");
+    a.answer = good;
+    a.play();
+    assert_eq!(a.rows(), ["Classic Vinyl HD", "101 SMOOTH JAZZ", "Radio \"Ete\" / Ete", "greek.example", "SWR3"]);
+
+    // A favorite, by holding PLAY; then two more.
+    assert_eq!(a.hold(), Want::Favorite(true));
+    a.turn(1);
+    a.hold();
+    a.shot("popular");
+    let text = String::from_utf8(whole(&mut a.files, "/RADIO.TXT")).unwrap();
+    assert!(text.ends_with("https://icecast.walmradio.com:8443/classic Classic Vinyl HD\r\nhttp://jazz.example/a?b=1&c=2 101 SMOOTH JAZZ\r\n"), "{text}");
+    fsck(&a.work);
+
+    // Listening, the song, the next station, and back in the list.
+    (a.st.title, a.st.kbps) = (b"Miles Davis - So What", 192);
+    assert_eq!(a.play(), Want::Listen);
+    assert_eq!(a.b.now.as_ref().unwrap().url.bytes(), b"http://jazz.example/a?b=1&c=2");
+    a.tick(Input::default());
+    assert!(a.m.song.as_str() == "So What" && a.m.artist.as_str() == "Miles Davis" && a.m.favorite);
+    a.shot("playing");
+    a.st.recording = Some(12);
+    for i in [Input { clicks: 1, ..Input::default() }, Input { play: true, ..Input::default() }, Input { play_up: true, ..Input::default() }] {
+        assert_eq!(a.tick(i), Want::Nothing);
+    }
+    a.shot("recording");
+    assert_eq!(a.back(), Want::Keep);
+    a.st.recording = None;
+    a.b.say(words::Line::of("Saved RAD001.WAV"));
+    a.tick(Input::default());
+    a.shot("saved");
+    assert_eq!(a.tick(Input { record: true, ..Input::default() }), Want::Record);
+    a.st.title = "Édith Piaf - La vie en rose, a long one that goes on".as_bytes();
+    assert_eq!(a.tick(Input { next: true, ..Input::default() }), Want::Listen);
+    assert_eq!(a.b.now.as_ref().unwrap().url.bytes(), b"http://ete.example/live");
+    for _ in 0..340 {
+        a.tick(Input::default());
+    }
+    a.shot("next");
+    assert_eq!(a.play(), Want::Stop);
+    a.shot("stopped");
+    assert_eq!(a.play(), Want::Listen);
+    a.back();
+    assert!(a.title() == "Popular" && a.m.marked == 2);
+    a.back();
+    assert_eq!(a.rows()[0], "Radio \"Ete\" / Ete");
+    a.shot("home-playing");
+
+    // The favorites: one taken out while it's on.
+    a.turn(-1);
+    a.play();
+    assert_eq!(a.rows(), ["Classic Vinyl HD", "101 SMOOTH JAZZ"]);
+    a.play();
+    assert_eq!(a.hold(), Want::Favorite(false));
+    assert!(!a.m.favorite);
+    a.back();
+    a.tick(Input::default());
+    assert_eq!(a.title(), "Radio");
+    let text = String::from_utf8(whole(&mut a.files, "/RADIO.TXT")).unwrap();
+    assert!(text.starts_with("# Radio's favorites") && !text.contains("walmradio") && text.contains("jazz.example"), "{text}");
+    fsck(&a.work);
+
+    // Countries, one of them, and back to it.
+    let c = |name: &str, code: &str| format!("{{\"name\":\"{name}\",\"iso_3166_1\":\"{code}\",\"stationcount\":6}}");
+    let countries: Vec<String> = (0..230).map(|i| c(&format!("Country {i:03}"), &format!("{}{}", (b'A' + i / 26) as char, (b'A' + i % 26) as char))).collect();
+    let countries = format!("{HEAD}[{}]", countries.join(","));
+    let good = std::mem::replace(&mut a.answer, countries.clone());
+    a.turn(-9);
+    a.turn(3);
+    a.play();
+    assert_eq!((a.title(), a.asked.as_str()), ("Countries", "/json/countries?hidebroken=true"));
+    a.turn(100);
+    a.shot("countries");
+    assert_eq!(a.m.right.as_str(), "101 of 230");
+    a.answer = good.clone();
+    a.play();
+    // (CD, before it, is DR Congo, which comes after them all)
+    assert!(a.asked.ends_with("&offset=0&countrycode=DX") && a.title() == "United States", "{} {}", a.asked, a.title());
+    a.answer = countries;
+    a.back();
+    assert_eq!(a.m.right.as_str(), "101 of 230");
+    a.back();
+
+    // A genre.
+    a.answer = good;
+    a.turn(1);
+    a.play();
+    a.turn(14);
+    a.shot("genres");
+    a.play();
+    assert!(a.asked.ends_with("&tag=Drum%20and%20bass") && a.title() == "Drum and bass", "{}", a.asked);
+    a.back();
+    assert_eq!(a.m.right.as_str(), "15 of 36");
+    a.back();
+
+    // Looking for a name, and more stations than fit.
+    a.turn(1);
+    a.play();
+    for k in [9, 0, 25, 25] {
+        a.tick(Input { pressed: 1 << k, held: 1 << k, ..Input::default() });
+    }
+    a.shot("search");
+    let all: Vec<String> = (0..60).map(|i| station(&format!("Jazz {i}"), &format!("http://h{i}/"), FR, 128, "")).collect();
+    a.answer = format!("{HEAD}[{}]", all.join(","));
+    a.play();
+    assert!(a.asked.ends_with("&name=jazz") && a.title() == "jazz");
+    a.turn(500);
+    assert_eq!(a.rows()[4], "More stations");
+    a.shot("more");
+    a.play();
+    assert!(a.asked.contains("&offset=60&name=jazz") && a.m.right.as_str() == "61");
+    a.back();
+    assert_eq!(a.title(), "Search");
+    a.back();
+    assert_eq!(a.back(), Want::Leave);
+    hand_made(&mut a);
+    records(&mut a);
+    println!("the app OK");
+}
+
+/// A file from a computer.
+fn hand_made(a: &mut App) {
+    let text = "# mine\nhttp://a.example/x  Mine\n\nnot one\nhttps://b.example/y\nhttp://c.example/z \u{c9}t\u{e9}";
+    a.files.truncate("/RADIO.TXT", 0).unwrap();
+    a.files.write("/RADIO.TXT", 0, text.as_bytes()).unwrap();
+    a.b.favorites.read(&mut a.files, Some(a.b.list)).unwrap();
+    assert_eq!(names(a.b.list), ["Mine", "b.example", "Ete"]);
+    a.b.favorites.add(&mut a.files, b"http://d/", b"D").unwrap();
+    a.b.favorites.remove(&mut a.files, b"https://b.example/y").unwrap();
+    assert_eq!(whole(&mut a.files, "/RADIO.TXT"), format!("{}\r\nhttp://d/ D\r\n", text.replace("https://b.example/y\n", "")).into_bytes());
+    // The power went before the new file had its name.
+    a.files.rename("/RADIO.TXT", "/RADIO.TMP").unwrap();
+    a.b.favorites.read(&mut a.files, Some(a.b.list)).unwrap();
+    assert_eq!(names(a.b.list), ["Mine", "Ete", "D"]);
+    for i in a.b.favorites.count..favorites::MOST {
+        a.b.favorites.add(&mut a.files, format!("http://e{i}/").as_bytes(), b"E").unwrap();
+    }
+    assert!(a.b.favorites.add(&mut a.files, b"http://f/", b"F").is_err());
+    fsck(&a.work);
+}
+
+/// What's put in the ring is what's in the WAV.
+fn records(a: &mut App) {
+    let mut r = record::Recorder::new();
+    let mut heard = Vec::new();
+    let mut n = 0i32;
+    let mut put = |want: &mut Vec<i16>, frames: u32| {
+        for _ in 0..frames.min(out::room()) {
+            let (l, r) = ((n * 7) as i16, (n * 13 + 5) as i16);
+            out::put(l as i32, r as i32);
+            want.extend([l, r]);
+            n += 1;
+        }
+    };
+    for (take, turns) in [(1, 90), (2, 3)] {
+        // Some heard before: a take starts at a sector of the ring, up to 3 ms before.
+        let mut want = Vec::new();
+        put(&mut want, 1000 + take);
+        let before = want.len();
+        r.start(&mut a.files).unwrap();
+        for t in 0..turns {
+            put(&mut want, 700 + 97 * (t % 9));
+            out::heard(&mut heard);
+            while r.waiting() {
+                assert!(r.turn(&mut a.files, 1024).unwrap());
+            }
+        }
+        let name = r.stop(&mut a.files).unwrap();
+        assert_eq!(name.as_str(), format!("RAD00{take}.WAV"));
+        let w = whole(&mut a.files, &format!("/samples/{}", name.as_str()));
+        let sound: Vec<i16> = w[512..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert!(want.ends_with(&sound) && sound.len() >= want.len() - before && sound.len() < want.len() - before + 256);
+        assert!(w[504..508] == *b"data" && w[508..512] == (w.len() as u32 - 512).to_le_bytes() && w[4..8] == (w.len() as u32 - 8).to_le_bytes());
+        std::fs::write(format!("{}/take{take}.wav", a.s.out), &w).unwrap();
+        out::heard(&mut heard);
+    }
+    fsck(&a.work);
+}
+
 fn main() {
-    let a: Vec<String> = std::env::args().collect();
-    if a.get(1).map(String::as_str) == Some("play") {
-        match play(&a[2], a[3].parse().unwrap(), a.get(4).map(String::as_str)) {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    match a.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["play", url, seconds, ref out @ ..] => match play(url, seconds.parse().unwrap(), out.first().copied()) {
             Ok(s) => println!("{s}"),
             Err(e) => {
                 println!("FAILED: {e}");
                 std::process::exit(1);
             }
+        },
+        ["list", file, what] => {
+            let mut l = Box::new(List::new());
+            let mut b = HEAD.as_bytes().to_vec();
+            b.extend(std::fs::read(file).unwrap());
+            let got = read(&b, if what == "countries" { Reads::Countries } else { Reads::Stations }, 0, &mut l);
+            println!("{got:?} {} more {:?}\n{}", l.count, l.more, names(&l).join(" | "));
         }
-    } else {
-        check();
-        refused();
-        for (way, lose) in [(1, 0), (40, 0), (150, 0), (300, 0), (5, 3), (60, 3), (150, 10)] {
-            connects(way, lose);
+        ["app", image, out, work] => app(image, out, work),
+        ["check"] => {
+            check();
+            lists();
+            refused();
         }
+        ["tcp", way, lose] => connects(way.parse().unwrap(), lose.parse().unwrap()),
+        _ => std::process::exit(2),
     }
 }

@@ -4,15 +4,17 @@
 radio_OPT := z
 # The MP3 decoder keeps about 16 KiB on the stack.
 radio_STACK := 0x8000
-# The tick that keeps the buttons lit (kit/panel.rs) runs on the exception stack.
-radio_EXCEPTION_STACK := 0x800
-# RADIO_TEST=auto builds a Radio that needs no keys: silent, it plays each of its stations for a while, then leaves.
+# The tick (out.rs: the sound and the panel) runs on the exception stack.
+radio_EXCEPTION_STACK := 0x1000
+radio_LICENSES := LICENSES/Apache-2.0.txt LICENSES/OFL-1.1-Barlow.txt
+# RADIO_TEST=log builds a Radio that leaves how each station did in /RADIO.LOG. What it's built with is remembered, so
+# changing it builds the app again.
 RADIO_TEST ?=
 build/radio-test.txt: FORCE
 	@mkdir -p build
 	@echo '$(RADIO_TEST)' | cmp -s - $@ || echo '$(RADIO_TEST)' > $@
-radio_CFG := $(if $(filter auto,$(RADIO_TEST)),--cfg radio_auto)
-radio_DEPS := build/radio-test.txt $(wildcard apps/wifi/*.rs apps/wifi/bsp/*.rs) apps/share/tcp.rs apps/mp3/minimp3.rs apps/mp3/sound.rs
+radio_CFG := $(if $(filter log,$(RADIO_TEST)),--cfg radio_log)
+radio_DEPS := build/radio-test.txt $(wildcard apps/wifi/*.rs apps/wifi/bsp/*.rs) apps/share/tcp.rs apps/mp3/minimp3.rs apps/files/text.rs
 
 BEARSSL := third_party/bearssl
 RADIO_C := apps/radio/c/tls.c $(shell find $(BEARSSL)/src -name '*.c' | LC_ALL=C sort)
@@ -39,6 +41,6 @@ RADIO_HOST_O := $(patsubst %.c,build/host/radio-c/%.o,$(RADIO_C))
 build/host/radio-c/%.o: %.c $(RADIO_H) apps/radio/app.mk
 	@mkdir -p $(@D)
 	$(HOST_CC) -O2 $(BEARSSL_FLAGS) -c $< -o $@
-build/host/radio_host: tests/radio_host.rs build/host/libkit.rlib $(wildcard apps/radio/*.rs) apps/mp3/minimp3.rs apps/mp3/sound.rs $(RADIO_HOST_O)
+build/host/radio_host: tests/radio_host.rs build/host/libkit.rlib $(wildcard apps/radio/*.rs) apps/mp3/minimp3.rs apps/share/tcp.rs apps/files/text.rs $(RADIO_HOST_O)
 	$(HOST_RUSTC) $(HOST_FLAGS) --extern kit=build/host/libkit.rlib -L build/host $(addprefix -C link-arg=,$(RADIO_HOST_O)) $< -o $@
 APP_TESTS += tests/radio_test.py

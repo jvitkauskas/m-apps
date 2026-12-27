@@ -44,46 +44,28 @@ static const br_x509_pkey *get_pkey(const br_x509_class *const *c, unsigned *usa
 }
 static const br_x509_class ANY = {sizeof(any_t), start_chain, start_cert, append, end_cert, end_chain, get_pkey};
 
-/* A record can be 16 KiB, and takes longer to open than the sound's buffers last. So it's worked through in pieces, with
- * the sound seen to between them (radio_tls_ack's breathe). */
-#define PIECE 1024u                               /* whole blocks, for both */
-static void (*breathe)(void *);
-static void *breathe_ctx;
-static void a_breath(void)
+/* A signature isn't checked: with any certificate taken, it would only say that the server has the key it sent. An RSA
+ * one is, as BearSSL compares it itself; that one is quick. An ECDSA one took 3 s with P-384. */
+static uint32_t any_signature(const br_ec_impl *ec, const void *hash, size_t n, const br_ec_public_key *pk, const void *sig,
+    size_t sig_len)
 {
-    if (breathe)
-        breathe(breathe_ctx);
+    (void)ec; (void)hash; (void)n; (void)pk; (void)sig; (void)sig_len;
+    return 1;
 }
-static void ghash(void *y, const void *h, const void *data, size_t len)
+/* P-256, and P-384 for the few servers that insist on it, by BearSSL's slower code for any curve. */
+static const br_ec_impl *on(int curve) { return curve == BR_EC_secp256r1 ? &br_ec_p256_m15 : &br_ec_prime_i15; }
+static const unsigned char *generator(int c, size_t *n) { return on(c)->generator(c, n); }
+static const unsigned char *order(int c, size_t *n) { return on(c)->order(c, n); }
+static size_t xoff(int c, size_t *n) { return on(c)->xoff(c, n); }
+static uint32_t mul(unsigned char *g, size_t n, const unsigned char *x, size_t xn, int c) { return on(c)->mul(g, n, x, xn, c); }
+static size_t mulgen(unsigned char *r, const unsigned char *x, size_t xn, int c) { return on(c)->mulgen(r, x, xn, c); }
+static uint32_t muladd(unsigned char *a, const unsigned char *b, size_t n, const unsigned char *x, size_t xn,
+    const unsigned char *y, size_t yn, int c)
 {
-    const unsigned char *p = data;
-    while (len > PIECE) {
-        br_ghash_ctmul32(y, h, p, PIECE);
-        p += PIECE;
-        len -= PIECE;
-        a_breath();
-    }
-    br_ghash_ctmul32(y, h, p, len);
+    return on(c)->muladd(a, b, n, x, xn, y, yn, c);
 }
-static const br_block_ctr_class CTR;
-static void ctr_init(const br_block_ctr_class **c, const void *key, size_t len)
-{
-    br_aes_small_ctr_init((br_aes_small_ctr_keys *)c, key, len);
-    *c = &CTR;
-}
-static uint32_t ctr_run(const br_block_ctr_class *const *c, const void *iv, uint32_t cc_, void *data, size_t len)
-{
-    const br_aes_small_ctr_keys *k = (const br_aes_small_ctr_keys *)c;
-    unsigned char *p = data;
-    while (len > PIECE) {
-        cc_ = br_aes_small_ctr_run(k, iv, cc_, p, PIECE);
-        p += PIECE;
-        len -= PIECE;
-        a_breath();
-    }
-    return br_aes_small_ctr_run(k, iv, cc_, p, len);
-}
-static const br_block_ctr_class CTR = {sizeof(br_aes_small_ctr_keys), 16, 4, ctr_init, ctr_run};
+static const br_ec_impl CURVES = {
+    (uint32_t)1 << BR_EC_secp256r1 | (uint32_t)1 << BR_EC_secp384r1, generator, order, xoff, mul, mulgen, muladd};
 
 static const uint16_t SUITES[] = {
     BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
@@ -96,8 +78,8 @@ int radio_tls_start(const char *host, const void *entropy, void *buf, size_t len
     br_ssl_engine_set_versions(e, BR_TLS12, BR_TLS12);
     br_ssl_engine_set_suites(e, SUITES, sizeof SUITES / sizeof SUITES[0]);
     br_ssl_engine_set_rsavrfy(e, &br_rsa_i15_pkcs1_vrfy);
-    br_ssl_engine_set_ec(e, &br_ec_all_m15);
-    br_ssl_engine_set_ecdsa(e, &br_ecdsa_i15_vrfy_asn1);
+    br_ssl_engine_set_ec(e, &CURVES);
+    br_ssl_engine_set_ecdsa(e, &any_signature);
     /* SHA-1 too: some servers still sign the exchange with it. */
     br_ssl_engine_set_hash(e, br_sha1_ID, &br_sha1_vtable);
     br_ssl_engine_set_hash(e, br_sha256_ID, &br_sha256_vtable);
@@ -106,8 +88,8 @@ int radio_tls_start(const char *host, const void *entropy, void *buf, size_t len
     br_ssl_engine_set_prf_sha256(e, &br_tls12_sha256_prf);
     br_ssl_engine_set_prf_sha384(e, &br_tls12_sha384_prf);
     br_ssl_engine_set_gcm(e, &br_sslrec_in_gcm_vtable, &br_sslrec_out_gcm_vtable);
-    br_ssl_engine_set_aes_ctr(e, &CTR);
-    br_ssl_engine_set_ghash(e, &ghash);
+    br_ssl_engine_set_aes_ctr(e, &br_aes_small_ctr_vtable);
+    br_ssl_engine_set_ghash(e, &br_ghash_ctmul32);
     any.vtable = &ANY;
     br_ssl_engine_set_x509(e, &any.vtable);
     br_ssl_engine_set_buffer(e, buf, len, 0);
@@ -126,16 +108,12 @@ unsigned char *radio_tls_buf(unsigned which, size_t *len)
     default: *len = 0; return 0;
     }
 }
-/* b, with ctx, is called now and then while it works. */
-void radio_tls_ack(unsigned which, size_t len, void (*b)(void *), void *ctx)
+void radio_tls_ack(unsigned which, size_t len)
 {
-    breathe = b;
-    breathe_ctx = ctx;
     switch (which) {
     case BR_SSL_SENDREC: br_ssl_engine_sendrec_ack(&cc.eng, len); break;
     case BR_SSL_RECVREC: br_ssl_engine_recvrec_ack(&cc.eng, len); break;
     case BR_SSL_SENDAPP: br_ssl_engine_sendapp_ack(&cc.eng, len); br_ssl_engine_flush(&cc.eng, 0); break;
     case BR_SSL_RECVAPP: br_ssl_engine_recvapp_ack(&cc.eng, len); break;
     }
-    breathe = 0;
 }

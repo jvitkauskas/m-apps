@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Charles Vestal
 //! A station's stream over an open connection: the request, the answer's head, then its sound, with http or https.
 use crate::http::{self, Answer, Head, Request, Text, Titles, URL_MAX};
-use crate::tls::{Breathe, Tls};
+use crate::tls::Tls;
 
 /// An open connection.
 pub trait Pipe {
@@ -68,13 +68,13 @@ impl Fetch {
         };
     }
 
-    fn take(&mut self, pipe: &mut dyn Pipe, tls: &mut Tls, to: &mut [u8], breathe: Breathe) -> usize {
+    fn take(&mut self, pipe: &mut dyn Pipe, tls: &mut Tls, to: &mut [u8]) -> usize {
         if !self.secure {
             return pipe.read(to);
         }
         let mut n = 0;
         while n < to.len() {
-            tls.turn(pipe, breathe);
+            tls.turn(pipe);
             let got = tls.read(&mut to[n..]);
             if got == 0 {
                 break;
@@ -98,7 +98,7 @@ impl Fetch {
     /// Goes on, up to the sound.
     pub fn turn(&mut self, pipe: &mut dyn Pipe, tls: &mut Tls) {
         if self.phase == Phase::Securing {
-            tls.turn(pipe, &mut || {});
+            tls.turn(pipe);
             if tls.ready() {
                 self.phase = Phase::Asking;
             } else if self.ended(pipe, tls) {
@@ -109,7 +109,7 @@ impl Fetch {
             let left = &self.request.bytes()[self.sent..];
             self.sent += if self.secure { tls.write(left) } else { pipe.write(left) };
             if self.secure {
-                tls.turn(pipe, &mut || {});
+                tls.turn(pipe);
             }
             if self.sent == self.request.bytes().len() {
                 self.phase = Phase::Waiting;
@@ -119,7 +119,7 @@ impl Fetch {
         }
         while self.phase == Phase::Waiting {
             let mut c = [0u8];
-            if self.take(pipe, tls, &mut c, &mut || {}) == 0 {
+            if self.take(pipe, tls, &mut c) == 0 {
                 if self.ended(pipe, tls) {
                     self.phase = Phase::Failed("The server hung up");
                 }
@@ -146,11 +146,11 @@ impl Fetch {
         }
     }
 
-    /// The sound that has come, without the titles; breathe is called now and then while it's got.
-    pub fn sound(&mut self, pipe: &mut dyn Pipe, tls: &mut Tls, to: &mut [u8], breathe: Breathe) -> usize {
+    /// The sound that has come, without the titles.
+    pub fn sound(&mut self, pipe: &mut dyn Pipe, tls: &mut Tls, to: &mut [u8]) -> usize {
         // All of it may be a title: then there may be sound after it.
         loop {
-            let n = self.take(pipe, tls, to, breathe);
+            let n = self.take(pipe, tls, to);
             let s = self.titles.sound(&mut to[..n]);
             if s != 0 || n == 0 {
                 return s;

@@ -3,8 +3,8 @@
 //! What a station's server is asked and answers: its address, the request, the answer's head, and the song titles a
 //! station puts among its sound (ICY metadata). After the Radio firmware's net/radio_net.c (the same author).
 
-/// The longest address: radio-browser.info's longest is 744.
-pub const URL_MAX: usize = 768;
+/// The longest address: longer than any in a list, as a station may send us on to one with a ticket in it.
+pub const URL_MAX: usize = 560;
 pub const HOST_MAX: usize = 100;
 
 /// Bytes kept, up to a size.

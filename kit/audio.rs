@@ -33,15 +33,22 @@ const PLL_STOCK1: u32 = 0x3f50_3026;
 const PLL_CON1_MASK: u32 = 0x07ff_ffff;
 const PENDING_HALF: u8 = 0x80;
 
-/// The DMA's: both halves, which it reads in turn. Each half is a cell of its own, so lending the free one never
-/// borrows the one the DMA is reading.
+/// The DMA's: both halves, W words each, which it reads in turn. Each half is a cell of its own, so lending the free one
+/// never borrows the one the DMA is reading.
 #[repr(C)]
-struct Halves([UnsafeCell<[i32; HALF_WORDS]>; 2]);
+pub struct Halves<const W: usize>([UnsafeCell<[i32; W]>; 2]);
 
 // Safety: one thread, and a half is only lent through the one Audio, while the DMA reads the other.
-unsafe impl Sync for Halves {}
+unsafe impl<const W: usize> Sync for Halves<W> {}
 
-static BUFFER: Halves = Halves([const { UnsafeCell::new([0; HALF_WORDS]) }; 2]);
+impl<const W: usize> Halves<W> {
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Halves<W> {
+        Halves([const { UnsafeCell::new([0; W]) }; 2])
+    }
+}
+
+static BUFFER: Halves<HALF_WORDS> = Halves::new();
 
 /// Whether the audio PLL is as firmware and m-bootloader leave it.
 pub fn clock_is_stock() -> bool {
@@ -54,7 +61,8 @@ fn pin_out(pin: u32, high: bool) {
 }
 
 /// Sound going out: the halves to fill come from it, one at a time. There's one at most; dropping it stops the sound.
-pub struct Audio {
+pub struct Audio<const W: usize = HALF_WORDS> {
+    halves: &'static Halves<W>,
     /// The half free_half() gave, until filled().
     free: Option<usize>,
 }
@@ -64,11 +72,16 @@ static RUNNING: Global<bool> = Global::new(false);
 
 /// Starts sound, with both halves silent, or None while it's going already: two would both fill the same halves.
 pub fn start() -> Option<Audio> {
+    start_with(&BUFFER)
+}
+
+/// As start(), with halves of the app's own: shorter ones, for an app that fills them in a tick.
+pub fn start_with<const W: usize>(halves: &'static Halves<W>) -> Option<Audio<W>> {
     if RUNNING.read() {
         return None;
     }
     RUNNING.set(true);
-    for half in &BUFFER.0 {
+    for half in &halves.0 {
         // Safety: the DMA isn't running yet, and nothing else holds the buffer: no Audio exists.
         unsafe { (*half.get()).fill(0) };
     }
@@ -86,7 +99,7 @@ pub fn start() -> Option<Audio> {
     pin_out(1, true);
     CON0.set(0x80);
     CON0.clear(0x40);
-    LEN.write(HALF_WORDS as u16);
+    LEN.write(W as u16);
     CON0.clear(0x400);
     CON0.clear(0x200);
     CLK_CON2.write(CLK_CON2.read() & 0xffff_f0ff);
@@ -95,7 +108,7 @@ pub fn start() -> Option<Audio> {
     CON1.set(1 << 12);
     CON1.set(1 << 14);
     // Both halves, from the first's address: they're one after the other (repr(C)).
-    ADR3.write(crate::hw::dma_address(BUFFER.0[0].get().cast()));
+    ADR3.write(crate::hw::dma_address(halves.0[0].get().cast()));
     pin_out(6, true);
     CON1.clear(1 << 15);
     CON2.write(0x0f);
@@ -103,10 +116,10 @@ pub fn start() -> Option<Audio> {
     CON0.set(0x800);
     hal_delay_us(5000);
     pin_out(6, true);
-    Some(Audio { free: None })
+    Some(Audio { halves, free: None })
 }
 
-impl Audio {
+impl<const W: usize> Audio<W> {
     /// Which half has come free to fill, if one has: 0 or 1. Fill it with [`Audio::half`], then call
     /// [`Audio::filled`].
     pub fn free_half(&mut self) -> Option<usize> {
@@ -130,11 +143,11 @@ impl Audio {
 
     /// The half free_half() gave, 0 or 1, while the DMA plays the other. Any other is a panic: the DMA could be reading
     /// it.
-    pub fn half(&mut self, which: usize) -> &mut [i32; HALF_WORDS] {
+    pub fn half(&mut self, which: usize) -> &mut [i32; W] {
         assert!(self.free == Some(which));
         // Safety: the free half, borrowed from self so one at a time, and no longer than until filled(), which takes
         // self too. The DMA reads only the other half meanwhile.
-        unsafe { &mut *BUFFER.0[which].get() }
+        unsafe { &mut *self.halves.0[which].get() }
     }
 
     /// The half is full: the DMA may play it from now.
@@ -147,7 +160,7 @@ impl Audio {
     pub fn stop(self) {}
 }
 
-impl Drop for Audio {
+impl<const W: usize> Drop for Audio<W> {
     fn drop(&mut self) {
         CON0.clear(0x800);
         sync_cpu();
