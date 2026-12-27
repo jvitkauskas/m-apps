@@ -51,6 +51,7 @@ impl Player {
         out::clear();
     }
 
+    #[cfg_attr(not(radio_log), allow(dead_code))]
     pub fn hz(&self) -> u32 {
         self.hz
     }
