@@ -1,4 +1,4 @@
-Sampler, from m-apps: https://github.com/jvitkauskas/m-apps
+Sampler, from m-apps: https://github.com/tidelands/m-apps
 This file was built from @SOURCE@
 
 Most of it is MIT, Copyright (c) 2026 Julius Vitkauskas and Charles Vestal (LICENSE in the

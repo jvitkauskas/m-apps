@@ -1,4 +1,4 @@
-MP3 player, from m-apps: https://github.com/jvitkauskas/m-apps
+MP3 player, from m-apps: https://github.com/tidelands/m-apps
 This file was built from @SOURCE@
 
 Most of it is MIT, Copyright (c) 2026 Julius Vitkauskas (LICENSE in the source).

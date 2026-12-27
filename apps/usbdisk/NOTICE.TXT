@@ -1,4 +1,4 @@
-USB Disk, from m-apps: https://github.com/jvitkauskas/m-apps
+USB Disk, from m-apps: https://github.com/tidelands/m-apps
 This file was built from @SOURCE@
 
 It is MIT, Copyright (c) 2026 Julius Vitkauskas (LICENSE in the source).

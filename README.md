@@ -2,9 +2,9 @@
 
 Programs that run from RAM on the M-VAVE FM-1 and SMK-37, without changing the firmware in flash. This repo is the kit for building them, and the apps, all in Rust.
 
-An app is one file. The same file can be started from an SD card, over MIDI, or with M-Flasher's `run-ram`. The format and the rules are in [m-bootloader's SPEC, §11.8](https://github.com/jvitkauskas/m-bootloader/blob/main/docs/SPEC.md).
+An app is one file. The same file can be started from an SD card, over MIDI, or with M-Flasher's `run-ram`. The format and the rules are in [m-bootloader's SPEC, §11.8](https://github.com/tidelands/m-bootloader/blob/main/docs/SPEC.md).
 
-**Status:** early. `hello` and `usbdisk` have run on an FM-1 and an SMK-37, and the `picker` launcher on an SMK-37. Download the [latest starter card](https://github.com/jvitkauskas/m-apps/releases/latest/download/m-apps-sd-card.zip) or build from source (see `picker` below).
+**Status:** early. `hello` and `usbdisk` have run on an FM-1 and an SMK-37, and the `picker` launcher on an SMK-37. Download the [latest starter card](https://github.com/tidelands/m-apps/releases/latest/download/m-apps-sd-card.zip) or build from source (see `picker` below).
 
 - **`run-ram`:** `make run` below uses this. It needs M-Flasher 0.9.2 or newer.
 - **MIDI:** m-bootloader 2.2's MIDI mode and RAM stage can load and run an app, but nothing public sends one yet. M-Flasher's page has no button for it.
@@ -17,13 +17,13 @@ Writing apps with an agent? Start with [AGENTS.md](AGENTS.md), which has the loo
 ## Build
 
 You need:
-- the [pi32v2 LLVM toolchain](https://github.com/jvitkauskas/pi32v2-llvm), release `pi32v2-23.1.8-3`;
-- the [pi32v2 Rust compiler](https://github.com/jvitkauskas/pi32v2-rust), release `pi32v2-1.100.1-2`, built on that LLVM, as the linker makes the code from its bitcode;
+- the [pi32v2 LLVM toolchain](https://github.com/tidelands/pi32v2-llvm), release `pi32v2-23.1.8-3`;
+- the [pi32v2 Rust compiler](https://github.com/tidelands/pi32v2-rust), release `pi32v2-1.100.1-2`, built on that LLVM, as the linker makes the code from its bitcode;
 - `cargo` and a recent `rustc` for the computer, for building Rust's `core` once and for the tests;
 - Python 3.
 
 ```sh
-git clone --recurse-submodules https://github.com/jvitkauskas/m-apps
+git clone --recurse-submodules https://github.com/tidelands/m-apps
 cd m-apps
 make TOOLCHAIN=/path/to/toolchain PI32V2_RUST=/path/to/pi32v2-rust
 ```
@@ -274,7 +274,7 @@ Write speed also depends on how quickly the device releases each received USB pa
 
 ### unbrick
 
-[M-Unbricker](https://github.com/jvitkauskas/m-unbricker), from the card: it repairs a broken FM-1 or SMK-37 with this one and a USB-C cable, with no computer. It guides you on the screen: move the cable to the broken unit and switch that on, and it puts its ROM in download mode with JieLi's USB_KEY, writes a fresh m-bootloader, erases the rest, and checks it. Either model can repair either.
+[M-Unbricker](https://github.com/tidelands/m-unbricker), from the card: it repairs a broken FM-1 or SMK-37 with this one and a USB-C cable, with no computer. It guides you on the screen: move the cable to the broken unit and switch that on, and it puts its ROM in download mode with JieLi's USB_KEY, writes a fresh m-bootloader, erases the rest, and checks it. Either model can repair either.
 
 It's its own repo, here as the `m-unbricker` submodule, and its own Makefile builds it: what it makes is already an app, so `make` copies it to `build/<board>/unbrick.app`, and `make card` puts it in `/MBOOT/APPS/UNBRICK`. It's Rust too, with the same toolchain and Rust compiler, on its own `m-bootloader` submodule, so the submodules have to be checked out recursively (`--recurse-submodules` above does). To update it, move the submodule. A repair writes m-bootloader 3.0. The launcher starts it with the LSB clock, as m-bootloader's MIDI mode does, which it already handles. It doesn't return: at the end it restarts the unit.
 

@@ -1,6 +1,6 @@
 # Writing m-apps with an agent
 
-Apps run from RAM on the M-VAVE FM-1 and SMK-37. They're Rust, built by `make`, with no OS and no console. `README.md` covers building and the log. The rules that apply to every app are in [m-bootloader's SPEC §11.8](https://github.com/jvitkauskas/m-bootloader/blob/main/docs/SPEC.md).
+Apps run from RAM on the M-VAVE FM-1 and SMK-37. They're Rust, built by `make`, with no OS and no console. `README.md` covers building and the log. The rules that apply to every app are in [m-bootloader's SPEC §11.8](https://github.com/tidelands/m-bootloader/blob/main/docs/SPEC.md).
 
 ## The loop
 
@@ -110,7 +110,7 @@ These were all seen on real units unless they say otherwise.
 
 ## Testing without anyone at the keys
 
-Over MIDI, a unit can be in the bootloader's MIDI mode or its SD card item with nobody pressing anything, if it has a test build of m-bootloader. [SPEC §11.9](https://github.com/jvitkauskas/m-bootloader/blob/main/docs/SPEC.md) covers building and using one. A requested SD card run ends in download mode, so read what it left in RAM from there. Without a test build, those two routes need a person at the keys, and `make run` still works.
+Over MIDI, a unit can be in the bootloader's MIDI mode or its SD card item with nobody pressing anything, if it has a test build of m-bootloader. [SPEC §11.9](https://github.com/tidelands/m-bootloader/blob/main/docs/SPEC.md) covers building and using one. A requested SD card run ends in download mode, so read what it left in RAM from there. Without a test build, those two routes need a person at the keys, and `make run` still works.
 
 ## Seeing the screen with a camera
 
