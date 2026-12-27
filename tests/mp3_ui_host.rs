@@ -170,6 +170,13 @@ fn main() {
         ui.update(pix, &m, 30, &mut Plain);
     }
     save(dir, "3-playing");
+    // SELECT on another track while this one plays.
+    let playing = m.selected;
+    m.selected = 6;
+    ui.update(pix, &m, 0, &mut Plain);
+    save(dir, "3-playing-browsed");
+    m.selected = playing;
+    ui.update(pix, &m, 0, &mut Plain);
     m.keys = 2;
     ui.update(pix, &m, 30, &mut Plain);
     save(dir, "4-next-held");

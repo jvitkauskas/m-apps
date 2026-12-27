@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Plays the MP3 files in the card's root, one after another, polled, in the look of a 90s desktop player (ui.rs).
-//! OCT- and OCT+ (< and > on the SMK-37) move through the playlist, and a track moved to starts at once; held while
+//! SELECT moves through the playlist, without changing what plays until PLAY. OCT- and OCT+ (< and > on the SMK-37) move through the playlist, and a track moved to starts at once; held while
 //! playing, they rewind and fast-forward. PLAY starts and pauses, and on "back" it leaves, as HOME (SEQ REC) does from
 //! anywhere. On the FM-1, the VOL knob sets the volume (kit::pot).
 //!
@@ -363,6 +363,7 @@ impl Player {
         const KEY: [u32; 2] = [KEY_PREV, KEY_NEXT];
         const MOVE: [u32; 2] = [EV_PREV, EV_NEXT];
         const SEEK: [u32; 2] = [EV_REWIND, EV_FORWARD];
+        self.model.selected = panel::scrolled(self.model.selected, self.count());
         let now = panel::board_keys();
         let keys = &mut self.keys;
         let (pressed, released) = (now & !keys.held, keys.held & !now);
@@ -395,14 +396,22 @@ impl Player {
         ev
     }
 
+    /// SELECT has put the cursor on a track other than the one playing.
+    fn browsing(&self) -> bool {
+        self.model.selected < self.count() && self.model.selected as i32 != self.model.playing
+    }
+
     /// The playlist's cursor, moved while playing. A different track starts at once; "back" changes nothing until
     /// PLAY.
     fn move_cursor(&mut self, ev: u32) -> Option<Play> {
         if ev & (EV_PREV | EV_NEXT) == 0 {
             return None;
         }
-        let (at, count) = (self.model.selected, self.count());
+        let count = self.count();
+        // From the track playing, wherever SELECT has gone.
+        let at = if self.browsing() { self.model.playing as u32 } else { self.model.selected };
         if ev & EV_PREV != 0 && at as i32 == self.model.playing && self.model.elapsed >= RESTART_AFTER_S {
+            self.model.selected = at;
             return Some(Play::Switch); // back to the start of this one
         }
         self.model.selected = if ev & EV_PREV != 0 {
@@ -435,6 +444,9 @@ impl Player {
                     return Some(Play::Leave);
                 }
                 self.sound.muted = false;
+                if self.browsing() {
+                    return Some(Play::Switch);
+                }
                 self.model.mode = PLAYING;
                 return None;
             }
@@ -602,7 +614,13 @@ impl Player {
             if ev & EV_LEAVE != 0 {
                 action = Some(Play::Leave);
             } else if ev & EV_SELECT != 0 {
-                action = if self.model.selected == self.count() { Some(Play::Leave) } else { self.pause() };
+                action = if self.model.selected == self.count() {
+                    Some(Play::Leave)
+                } else if self.browsing() {
+                    Some(Play::Switch)
+                } else {
+                    self.pause()
+                };
             } else if ev & (EV_REWIND | EV_FORWARD) != 0 && bytes_per_s != 0 {
                 // A jump, then a moment of what's there, as a CD player does.
                 let at = self.model.elapsed;

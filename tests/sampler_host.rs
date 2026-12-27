@@ -258,6 +258,17 @@ fn smk37() {
     assert_eq!(panel::buttons(KEY_SELECT | KEY_RECOVERY), panel::PLAY | panel::HOME);
     assert_eq!(panel::buttons(0), 0);
     use kit::{keys, textentry};
+    // SELECT moves a list's cursor, and stops at its ends.
+    panel::turn(panel::SELECT, 2);
+    assert_eq!((panel::scrolled(3, 9), panel::scrolled(3, 9)), (5, 3));
+    panel::turn(panel::SELECT, -7);
+    assert_eq!(panel::scrolled(3, 9), 0);
+    panel::turn(panel::SELECT, 7);
+    assert_eq!(panel::scrolled(3, 9), 9);
+    // Or a click at a time, with no more than two kept for later.
+    panel::turn(panel::SELECT, -20);
+    let clicks: [i32; 4] = std::array::from_fn(|_| panel::turned_once(panel::SELECT));
+    assert_eq!(clicks, [-1, -1, -1, 0]);
     assert_eq!(panel::as_keys(panel::OCT_UP | panel::low_key()), (1, keys::NEXT | keys::OCT_UP));
     assert_eq!(panel::as_keys(panel::high_key() | panel::PLAY), (1 << 26, keys::PLAY));
     assert_eq!(panel::as_keys(panel::HOME | panel::SAVE), (0, keys::BACK));

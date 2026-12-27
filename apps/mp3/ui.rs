@@ -555,6 +555,9 @@ impl Ui {
         if m.selected >= m.count {
             return if m.mode == STOPPED || m.count == 0 { b"PLAY: EXIT" } else { b"PLAY: STOP AND EXIT" };
         }
+        if m.mode != STOPPED && m.selected as i32 != m.playing {
+            return if self.board == 2 { b"PLAY THIS  SEQ REC EXIT" } else { b"PLAY THIS  HOME EXIT" };
+        }
         if m.mode != STOPPED {
             return if self.board == 2 { b"< > TRACK  SEQ REC EXIT" } else { b"-/+ TRACK  HOME EXIT" };
         }

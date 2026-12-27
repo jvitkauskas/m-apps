@@ -473,15 +473,20 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
             break;
         } else if keys & KEY_SELECT != 0 {
             break;
-        } else if error.is_none() && keys & (KEY_PREV | KEY_NEXT) != 0 {
+        }
+        // SELECT stops at the ends, and the keys go round.
+        let to = if error.is_some() {
+            st.selection
+        } else if keys & KEY_PREV != 0 {
+            if st.selection != 0 { st.selection - 1 } else { count }
+        } else if keys & KEY_NEXT != 0 {
+            if st.selection < count { st.selection + 1 } else { 0 }
+        } else {
+            panel::scrolled(st.selection, count)
+        };
+        if to != st.selection {
             let (was, old_first) = (st.selection, st.first);
-            st.selection = if keys & KEY_PREV != 0 {
-                if st.selection != 0 { st.selection - 1 } else { count }
-            } else if st.selection < count {
-                st.selection + 1
-            } else {
-                0
-            };
+            st.selection = to;
             if st.selection < st.first {
                 st.first = st.selection;
             } else if st.selection >= st.first + TILES {
