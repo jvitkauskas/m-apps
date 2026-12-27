@@ -1,8 +1,8 @@
 [submodule "m-bootloader"]
 	path = m-bootloader
-	url = https://github.com/jvitkauskas/m-bootloader.git
+	url = https://github.com/tidelands/m-bootloader.git
 	branch = main
 [submodule "m-unbricker"]
 	path = m-unbricker
-	url = https://github.com/jvitkauskas/m-unbricker.git
+	url = https://github.com/tidelands/m-unbricker.git
 	branch = main

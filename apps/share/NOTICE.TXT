@@ -1,4 +1,4 @@
-Card Share, from m-apps: https://github.com/jvitkauskas/m-apps
+Card Share, from m-apps: https://github.com/tidelands/m-apps
 This file was built from @SOURCE@
 
 Card Share's own code (apps/share: the SMB server, its TCP, the card's files by path) is MPL-2.0,

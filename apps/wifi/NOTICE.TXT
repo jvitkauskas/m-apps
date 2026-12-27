@@ -1,4 +1,4 @@
-WiFi, from m-apps: https://github.com/jvitkauskas/m-apps
+WiFi, from m-apps: https://github.com/tidelands/m-apps
 This file was built from @SOURCE@
 
 Its own screens, list and hardware SHA-1 are MIT, Copyright (c) 2026 Julius Vitkauskas

@@ -8,7 +8,7 @@ You need
 - A unit with an m-card board (https://jvitkauskas.github.io/m-apps/card/),
   or a card slot wired by hand.
 - m-bootloader 2.3 or newer on it:
-  https://github.com/jvitkauskas/m-bootloader
+  https://github.com/tidelands/m-bootloader
 - An SD card formatted FAT32.
 
 Setting up the card
@@ -35,6 +35,6 @@ The apps
 - USB Disk: shows the card to a computer as a USB drive, to copy files.
 - WiFi: keeps the networks in WIFI.TXT, and tests them.
 
-Source, licences and news: https://github.com/jvitkauskas/m-apps
+Source, licences and news: https://github.com/tidelands/m-apps
 Each app's licences are in the NOTICE.TXT in its folder, the launcher's in
 MBOOT/NOTICE.TXT.

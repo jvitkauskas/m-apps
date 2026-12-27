@@ -203,7 +203,7 @@ FORCE:
 
 # What an app with code or a font under another licence carries beside it, as NOTICE.TXT: apps/<app>/NOTICE.TXT (the
 # launcher's is apps/picker's) with @SOURCE@ made where its source is, then each licence in <app>_LICENSES.
-SOURCE := https://github.com/jvitkauskas/m-apps/tree/$(shell git describe --tags --exact-match 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo main)
+SOURCE := https://github.com/tidelands/m-apps/tree/$(shell git describe --tags --exact-match 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo main)
 slots_LICENSES := LICENSES/OFL-1.1-Barlow.txt
 usbdisk_LICENSES := LICENSES/OFL-1.1-Barlow.txt
 picker_LICENSES := LICENSES/OFL-1.1-Barlow.txt

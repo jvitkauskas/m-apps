@@ -27,7 +27,7 @@ jobs:
           python-version: '3.x'
       - name: Set up the pi32v2 LLVM toolchain (checks the release's SHA256SUMS)
         id: toolchain
-        uses: jvitkauskas/pi32v2-isa/.github/actions/setup-pi32v2@66ac37bb2ae40e5dbbd5588a6a7c2d7baf829d7f
+        uses: tidelands/pi32v2-isa/.github/actions/setup-pi32v2@66ac37bb2ae40e5dbbd5588a6a7c2d7baf829d7f
         with:
           version: pi32v2-23.1.8-3
       - name: Point the build at the toolchain
@@ -41,7 +41,7 @@ jobs:
         run: |
           name=pi32v2-rust-${RELEASE#pi32v2-}-linux-x64
           cd "$RUNNER_TEMP"
-          curl -fsSLo "$name.tar.xz" "https://github.com/jvitkauskas/pi32v2-rust/releases/download/$RELEASE/$name.tar.xz"
+          curl -fsSLo "$name.tar.xz" "https://github.com/tidelands/pi32v2-rust/releases/download/$RELEASE/$name.tar.xz"
           echo "$SHA256  $name.tar.xz" | sha256sum -c
           tar -xJf "$name.tar.xz"
           "$name/bin/rustc" -vV
