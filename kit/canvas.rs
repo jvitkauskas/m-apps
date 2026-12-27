@@ -125,6 +125,7 @@ pub fn back(x: i32, y: i32) -> u16 {
     (r >> 3 << 11 | g >> 2 << 5 | b >> 3) as u16
 }
 
+#[inline(always)]
 pub fn mix(under: u16, over: u16, a: u32, of: u32) -> u16 {
     let (under, over) = (u32::from(under), u32::from(over));
     let part = |shift: u32, mask: u32| {
@@ -287,14 +288,29 @@ impl<const H: usize> Canvas<H> {
     pub fn shape(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16, a: u32, soft: i32) {
         let m = soft / 2 + 1;
         let (x0, y0, x1, y1) = self.bounds();
+        let (left, right) = ((x - m).max(x0), (x + w + m).min(x1));
+        // Between the corners a row is all one alpha, if the corners are bigger than the edge is soft: only the rows'
+        // distance counts there, or it's so far inside that it's covered whole.
+        let (from, to) = if r * 2 >= soft {
+            let from = (x + r).max(left);
+            (from, (x + w - r).min(right).max(from))
+        } else {
+            (right, right)
+        };
         for py in (y - m).max(y0)..(y + h + m).min(y1) {
-            for px in (x - m).max(x0)..(x + w + m).min(x1) {
-                // Well inside, with no edge to soften: just the colour.
-                if a == 16 && px >= x + r + soft && px < x + w - r - soft && py >= y + soft && py < y + h - soft {
-                    self.row(py)[px as usize] = c;
-                    continue;
-                }
+            for px in (left..from).chain(to..right) {
                 self.blend(px, py, c, a * cover(distance(px, py, x, y, w, h, r), soft) / 16);
+            }
+            if from >= to {
+                continue;
+            }
+            let a = a * cover(distance((from + to) / 2, py, x, y, w, h, r), soft) / 16;
+            if a >= 16 {
+                self.row(py)[from as usize..to as usize].fill(c);
+            } else if a != 0 {
+                for p in &mut self.row(py)[from as usize..to as usize] {
+                    *p = mix(*p, c, a, 16);
+                }
             }
         }
     }

@@ -3,6 +3,7 @@
 //! one. MENU.BIN (apps/menu) loads it to 0x01C0A800, which an app that returns leaves alone (m-bootloader's docs/SPEC.md
 //! §11.8), so an app can return to it. Its lists and pictures are in the apps' slot until an app loads there.
 #![no_std]
+#![cfg_attr(target_arch = "pi32v2", feature(optimize_attribute))]
 mod catalog;
 mod qoi;
 mod scene;
@@ -25,7 +26,8 @@ const T4_CON: Reg = Reg::at::<0x10800>();
 const T4_CNT: Reg = Reg::at::<0x10804>();
 const T4_PRD: Reg = Reg::at::<0x10808>();
 const T4_PER_MS: u32 = 24000;
-/// The SMK-37's panel clock divider.
+/// The screen's clock is LSB/(this+1). The bootloader has 4, and it's put back for what comes next; the
+/// card's driver has a faster one, once it lets the bus go.
 const PANEL_CLOCK: Reg = Reg::at::<0x11d04>();
 const STRIP_ROWS: i32 = 48;
 
@@ -299,10 +301,8 @@ impl Screen<'_> {
 
 // ---- keys ----
 
-/// A key that's just gone down, or repeats while held. Two equal reads a frame apart make a change count.
+/// A key that's just gone down, or repeats while held.
 struct Keys {
-    held: u32,
-    last_read: u32,
     repeat_ms: u32,
     held_since: u32,
     script_at: usize,
@@ -331,21 +331,20 @@ impl Keys {
                 _ => 0,
             };
         }
-        let now = panel::board_keys();
-        let mut pressed = 0;
-        if now == self.last_read {
-            pressed = now & !self.held;
-            if now != self.held {
-                self.held = now;
-                self.held_since = T4_CNT.read();
-                self.repeat_ms = REPEAT_FIRST_MS;
-            } else if now & (KEY_PREV | KEY_NEXT) != 0 && ms_since(self.held_since) >= self.repeat_ms {
-                pressed = now & (KEY_PREV | KEY_NEXT);
-                self.repeat_ms += REPEAT_MS;
-            }
+        let pressed = panel::board_pressed();
+        if pressed != 0 {
+            self.held_since = T4_CNT.read();
+            self.repeat_ms = REPEAT_FIRST_MS;
+            return pressed;
         }
-        self.last_read = now;
-        pressed
+        let moves = panel::board_keys() & (KEY_PREV | KEY_NEXT);
+        if moves != 0 && ms_since(self.held_since) >= self.repeat_ms {
+            // From now, so that a slow frame isn't made up for with a run of them.
+            self.held_since = T4_CNT.read();
+            self.repeat_ms = REPEAT_MS;
+            return moves;
+        }
+        0
     }
 }
 
@@ -443,6 +442,7 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         icon_rgba,
         board: st.board,
     };
+    let mut noted = false;
     if let Some(e) = error {
         screen.scene.clear_tiles();
         screen.scene.message(b"Nothing to start", e.as_bytes());
@@ -455,6 +455,7 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         }
         screen.layout(st.first, st.selection);
         let note = st.note.take();
+        noted = note.is_some();
         screen.bar(st.selection, note.as_ref().map_or(b"", Line::get), scene::RED);
     }
     screen.draw(0, 0, SIZE, SIZE);
@@ -462,8 +463,9 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
     let moves = if error.is_none() { KEY_PREV | KEY_NEXT } else { 0 };
     panel::light_keys(0, KEY_SELECT | KEY_RECOVERY | moves);
     let k = &mut st.keys;
-    k.held = panel::board_keys();
-    k.last_read = k.held;
+    // What was pressed while the card was read is for the list that wasn't there yet.
+    panel::board_pressed();
+    (k.held_since, k.repeat_ms) = (T4_CNT.read(), REPEAT_FIRST_MS);
     loop {
         let frame = T4_CNT.read();
         let keys = k.press();
@@ -495,18 +497,24 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
             screen.layout(st.first, st.selection);
             screen.bar(st.selection, b"", 0);
             if st.first == old_first {
-                // only the two tiles that changed
+                // Only the two tiles that changed, whose rows can overlap: the marked one first.
                 let (a0, a1) = scene::tile_rows(was - st.first);
                 let (b0, b1) = scene::tile_rows(st.selection - st.first);
-                screen.draw(0, a0, SIZE, a1);
                 screen.draw(0, b0, SIZE, b1);
+                if a0 < b0 { screen.draw(0, a0, SIZE, a1.min(b0)) } else { screen.draw(0, a0.max(b1), SIZE, a1) }
             } else {
                 screen.draw(0, 0, SIZE, BAR_Y);
             }
-            screen.draw(0, BAR_Y, SIZE, SIZE);
+            // The bar's note goes with the first move.
+            let [x0, y0, x1, y1] = if noted { [0, BAR_Y, SIZE, SIZE] } else { scene::BAR_AT };
+            noted = false;
+            screen.draw(x0, y0, x1, y1);
             if !SCRIPT.is_empty() {
                 log!("moved to ", st.selection, " in ", ms_since(frame), " ms");
             }
+            // The next click or key before the bubbles.
+            app::feed();
+            continue;
         }
         screen.step();
         app::feed();
@@ -533,7 +541,7 @@ fn main(lsb_mhz: u32) -> i32 {
         first: 0,
         note: None,
         last_run: [0; 8],
-        keys: Keys { held: 0, last_read: 0, repeat_ms: 0, held_since: 0, script_at: 0, script_last: T4_CNT.read() },
+        keys: Keys { repeat_ms: 0, held_since: 0, script_at: 0, script_last: T4_CNT.read() },
     };
     st.board = app::board();
     if st.board == 0 {
@@ -546,10 +554,6 @@ fn main(lsb_mhz: u32) -> i32 {
     loop {
         board_init(st.board == 2);
         kit::display::init(st.board);
-        // The SMK-37's panel takes a faster clock than the bootloader gives it: from LSB/5 to LSB/2.
-        if st.board == 2 {
-            PANEL_CLOCK.write(1);
-        }
         // Safety: no app is in the slot until the load below, after the work area's last use.
         let w = unsafe { work() };
         panel::start(st.board == 2);

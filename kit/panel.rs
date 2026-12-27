@@ -212,6 +212,12 @@ pub fn board_keys() -> u32 {
     board_buttons().into_iter().filter(|&(_, button)| held & button != 0).fold(0, |keys, (key, _)| keys | key)
 }
 
+/// Those of `kit::board`'s keys pressed since the last call, however short the press was.
+pub fn board_pressed() -> u32 {
+    let new = pressed();
+    board_buttons().into_iter().filter(|&(_, button)| new & button != 0).fold(0, |keys, (key, _)| keys | key)
+}
+
 /// As `kit::keys::scan()`, which can't be called while the tick reads the keys. A click of SELECT is PREV or NEXT
 /// pressed.
 pub fn scan(k: &mut crate::keys::Keys) {

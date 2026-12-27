@@ -187,7 +187,7 @@ sudo m-flasher run-ram build/smk37/MENU.BIN --addr 0x01C28000
 - **Returning:** an app that returns comes back to the list, which is read again, as the app may have changed the card. A non-zero result shows as `MP3 Player returned 7`. It shows the first 100 apps by name.
 - **Size:** it refuses a file over `0x4F000` bytes, the most the kit can build, as the log starts where that ends.
 - **Lights:** a button that does something now glows, the one that goes back too, and the rest are dark (`kit/panel.rs`).
-- **Speed:** the bubbles redraw only where they move, at about 34 frames a second. On the SMK-37 it runs the panel at LSB/2 rather than the bootloader's LSB/5, which has worked on one unit; the FM-1 keeps LSB/5 until that's been tried there.
+- **Speed:** the bubbles redraw only where they move, at about 34 frames a second. The bootloader runs the screen at LSB/5, 12 MHz. Once an app has used the card, the kit runs it at LSB, 60 MHz, on the FM-1, as fm1-base's firmwares do, and at LSB/2 on the SMK-37, which has worked on one unit.
 - **The look:** `tests/scene_host.rs` draws the screen on a computer, from the same code, for trying changes without a unit.
 - **Without keys:** `make PICKER_KEYS='>>s' build/smk37/LAUNCH.BIN` builds a launcher that presses keys itself, one every 1.5 s, on through the apps it starts: `<` and `>` move, `s` starts and `r` is HOME (SEQ REC). It logs each one, and how long each move took to draw.
 

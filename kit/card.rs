@@ -156,6 +156,12 @@ fn address(sector: u32) -> u32 {
     if card().block_addressed { sector } else { sector << 9 }
 }
 
+/// SPI1's divider - 1 for the screen, where the bootloader's 4 is LSB/5, 12 MHz. The FM-1's takes LSB, 60 MHz, as
+/// fm1-base has run it on every FM-1, with a card board too. The SMK-37's has run at LSB/2, on one unit.
+fn screen_clock() -> u32 {
+    if smk() { 1 } else { 0 }
+}
+
 pub fn open(lsb_mhz: u32) {
     // A panel NOP (D/C low, CS low), so it ignores what follows; then D/C is the card's DO, at about 400 kHz.
     let (port, pin) = do_pin();
@@ -168,10 +174,11 @@ pub fn open(lsb_mhz: u32) {
     SPI1_BAUD.write(lsb_mhz * 5 / 2 - 1);
 }
 
+/// Lets the screen have the bus, at its own clock.
 pub fn close() {
     end_transaction();
     SPI1.write(0x4021);
-    SPI1_BAUD.write(4);
+    SPI1_BAUD.write(screen_clock());
     let (port, pin) = do_pin();
     gpio_output(port, pin, true);
 }
