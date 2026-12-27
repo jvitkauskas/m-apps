@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 Charles Vestal
 //! Card Share: the card as a network drive over WiFi. It joins the network /WIFI.TXT names (the WiFi app keeps it),
-//! then serves the card by SMB2, as a guest: in Finder, Go > Connect to Server, smb://ADDRESS/card. REC leaves.
+//! then serves the card by SMB2, as a guest: in Finder, Go > Connect to Server, smb://ADDRESS/card. HOME leaves.
 //!
 //! The parts: the radio and IP layer are the WiFi app's (apps/wifi, with TCP let through), tcp.rs the server's TCP,
 //! serve.rs SMB over it, smb.rs the protocol, cardfs.rs the card's files by path, on the kit's (kit/files.rs).
@@ -92,7 +92,7 @@ const SLOWER_MS: u32 = 10_000;
 /// What the screen may send at a time while serving, so the network isn't kept waiting long.
 const SCREEN_BYTES: u32 = 4096;
 const SHOW_WHY_MS: u32 = 5000;
-/// Between tries to join, when REC leaves.
+/// Between tries to join, when HOME leaves.
 const AGAIN_MS: u32 = 3000;
 /// No request for this long: what was written is made safe on the card.
 const QUIET_MS: u32 = 1000;
@@ -337,7 +337,7 @@ fn run(lsb: u32) -> i32 {
     let ssid = net.ssid();
     screen.model.ssid[..ssid.len()].copy_from_slice(ssid);
 
-    // Joined, then served until REC.
+    // Joined, then served until HOME.
     let mut leave = false;
     while !leave {
         screen.model.step = network::STEP_RADIO;
@@ -395,7 +395,7 @@ fn run(lsb: u32) -> i32 {
         let mut lost_before = losses(&tcp.st);
         tcp.ip = screen.model.ip;
         tcp.rand = Some(bsp::fm1_ble::rng32);
-        // Off while it joins, when no key works and the radio is tuned. REC leaves from here on.
+        // Off while it joins, when no key works and the radio is tuned. HOME leaves from here on.
         panel::start(board == 2);
         panel::light_keys(0, KEY_RECOVERY);
         while panel::board_keys() & KEY_RECOVERY != 0 {

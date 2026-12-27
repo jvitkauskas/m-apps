@@ -252,14 +252,15 @@ fn smk37() {
     // kit::board's keys: < and > here, and OCT- and OCT+ on the FM-1.
     use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT};
     assert_eq!(panel::buttons(KEY_PREV | KEY_NEXT), panel::HOME | panel::SAVE);
+    assert_eq!(panel::buttons(KEY_RECOVERY), panel::REC);
     panel::board(false);
     assert_eq!(panel::buttons(KEY_PREV | KEY_NEXT), panel::OCT_DOWN | panel::OCT_UP);
-    assert_eq!(panel::buttons(KEY_SELECT | KEY_RECOVERY), panel::PLAY | panel::REC);
+    assert_eq!(panel::buttons(KEY_SELECT | KEY_RECOVERY), panel::PLAY | panel::HOME);
     assert_eq!(panel::buttons(0), 0);
     use kit::{keys, textentry};
     assert_eq!(panel::as_keys(panel::OCT_UP | panel::low_key()), (1, keys::NEXT | keys::OCT_UP));
     assert_eq!(panel::as_keys(panel::high_key() | panel::PLAY), (1 << 26, keys::PLAY));
-    assert_eq!(panel::as_keys(panel::HOME | panel::SAVE), (0, 0));
+    assert_eq!(panel::as_keys(panel::HOME | panel::SAVE), (0, keys::BACK));
     // What types something in a layer, with OCT- and OCT+: 26 letters and delete.
     assert_eq!(textentry::typing(textentry::LOWER), panel::PIANO_KEYS | panel::OCT_DOWN | panel::OCT_UP);
     assert_eq!(textentry::typing(textentry::MORE).count_ones(), 17 + 1 + 2);

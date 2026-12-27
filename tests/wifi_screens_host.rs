@@ -122,7 +122,7 @@ fn main() {
             &heard_only,
             if board == 2 { b"SEQ PLAY: save it anyway" } else { b"PLAY: save it anyway" },
             RED,
-            if board == 2 { b"SEQ REC EDIT" } else { b"REC EDIT" },
+            if board == 2 { b"SEQ REC EDIT" } else { b"HOME EDIT" },
         );
         shot(c, "test-failed");
         screens::typing(c, board, b"Network name", b"", b"My hidden network", b"", textentry::LOWER, 0, false, b"");

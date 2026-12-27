@@ -5,7 +5,7 @@
 picker_EXCEPTION_STACK := 0x800
 APP_TESTS += tests/picker_test.py tests/scene_test.py
 # PICKER_KEYS='>>s' builds a launcher that presses keys itself, one every 1.5 s, on through the apps it starts: < and >
-# move, s starts, r is REC. What it's built with is remembered, so changing it builds the launcher again.
+# move, s starts, r is HOME (SEQ REC). What it's built with is remembered, so changing it builds the launcher again.
 PICKER_KEYS ?=
 export PICKER_KEYS
 build/picker-keys.txt: FORCE

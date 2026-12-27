@@ -253,7 +253,7 @@ fn draw_static(c: &mut Canvas, board: u32) {
     c.text(16, 14, Face::Big, b"USB Disk", INK, 8);
     c.sprite(CARD_X, CARD_Y, SD_CARD_W, SD_CARD_H, &SD_CARD_RGB, &SD_CARD_ALPHA);
     c.sprite(LAPTOP_X, LAPTOP_Y, LAPTOP_W, LAPTOP_H, &LAPTOP_RGB, &LAPTOP_ALPHA);
-    c.bar(b"Eject before unplugging", DIM, if board == 2 { b"SEQ REC LEAVE" } else { b"REC LEAVE" });
+    c.bar(b"Eject before unplugging", DIM, if board == 2 { b"SEQ REC EXIT" } else { b"HOME EXIT" });
     c.mark(0, 0, n, n);
 }
 

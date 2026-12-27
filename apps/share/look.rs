@@ -275,7 +275,7 @@ fn shown(m: &Model, phase: u32) -> Shown {
         ),
         State::Leaving => (say(b"Leaving"), [say(b"Back to the menu"), say(b"")]),
     };
-    let leave: &[u8] = if m.board == 2 { b"SEQ REC LEAVE" } else { b"REC LEAVE" };
+    let leave: &[u8] = if m.board == 2 { b"SEQ REC EXIT" } else { b"HOME EXIT" };
     Shown {
         network: if m.state == State::Serving { ssid } else { Line::new() },
         waves,

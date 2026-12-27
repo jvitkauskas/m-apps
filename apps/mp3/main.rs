@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Plays the MP3 files in the card's root, one after another, polled, in the look of a 90s desktop player (ui.rs).
 //! OCT- and OCT+ (< and > on the SMK-37) move through the playlist, and a track moved to starts at once; held while
-//! playing, they rewind and fast-forward. PLAY starts and pauses, and on "back" it leaves, as REC (SEQ REC) does from
+//! playing, they rewind and fast-forward. PLAY starts and pauses, and on "back" it leaves, as HOME (SEQ REC) does from
 //! anywhere. On the FM-1, the VOL knob sets the volume (kit::pot).
 //!
 //! Decoded sound goes into a ring of about 190 ms, and the DMA's half buffers are filled from it (pump()) between every
@@ -305,7 +305,7 @@ impl Player {
         self.sound.pump(self.model.mode == PLAYING);
     }
 
-    /// What does something glows, and PLAY is lit while a track plays. REC goes back from anywhere.
+    /// What does something glows, and PLAY is lit while a track plays. HOME goes back from anywhere.
     fn lights(&self) {
         let moves = if self.count() != 0 { KEY_PREV | KEY_NEXT } else { 0 };
         let lit = if self.model.mode == PLAYING { KEY_SELECT } else { 0 };

@@ -26,7 +26,8 @@ the apps.
 The apps
 - Card Share lets a computer open the card over WiFi. Choose a network in
   the WiFi app, start Card Share and connect as a guest at the address
-  shown on the screen. Press REC to stop sharing.
+  shown on the screen. Press HOME (SEQ REC on the SMK-37) to stop
+  sharing.
   Use only on a trusted network. Anyone on it can read and write the card,
   including WIFI.TXT, while Card Share is running.
 - MP3 Player: plays the MP3 files in the card's root.

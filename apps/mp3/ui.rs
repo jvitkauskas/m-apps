@@ -553,12 +553,12 @@ impl Ui {
 
     fn list_hint(&self, m: &Model) -> &'static [u8] {
         if m.selected >= m.count {
-            return if m.mode == STOPPED || m.count == 0 { b"PLAY: LEAVE" } else { b"PLAY: STOP AND LEAVE" };
+            return if m.mode == STOPPED || m.count == 0 { b"PLAY: EXIT" } else { b"PLAY: STOP AND EXIT" };
         }
         if m.mode != STOPPED {
-            return b"TAP: TRACK HOLD: SEEK";
+            return if self.board == 2 { b"< > TRACK  SEQ REC EXIT" } else { b"-/+ TRACK  HOME EXIT" };
         }
-        if self.board == 2 { b"< > PICK  PLAY GO" } else { b"OCT-/+ PICK PLAY GO" }
+        if self.board == 2 { b"PLAY GO  SEQ REC EXIT" } else { b"PLAY GO  HOME EXIT" }
     }
 
     fn draw_footer(&self, pix: &mut Pixel, m: &Model) {
