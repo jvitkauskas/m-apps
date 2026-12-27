@@ -202,10 +202,30 @@ struct Figures {
     /// Times it ran dry.
     stalls: u32,
     tries: u32,
-    /// The longest between two turns, and the time decoding took, in the last while.
-    gap_ms: u32,
-    decode_us: u32,
+    /// The time played, in ms and what's over in us, and the part of it spent decoding (and opening records).
     playing_ms: u32,
+    playing_us: u32,
+    decode_us: u32,
+}
+
+/// The time between looks at the sound: its hardware plays an old half again if it's late with a new one, and says nothing.
+struct Pumped {
+    at: u32,
+    longest_us: u32,
+    late: u32,
+}
+
+/// A half's time, less a little.
+const HALF_US: u32 = 25_500;
+
+fn pump(sound: &mut Sound, p: &mut Pumped) {
+    let us = us_since(p.at);
+    p.at = ticks();
+    if !sound.muted {
+        p.longest_us = p.longest_us.max(us);
+        p.late += u32::from(us > HALF_US);
+    }
+    sound.pump(true);
 }
 
 struct Station {
@@ -403,7 +423,7 @@ fn run(lsb: u32) -> i32 {
 }
 
 /// A line about how a station did.
-fn tell(report: &mut Report, s: &Station, player: &Player, tcp: &Tcp) {
+fn tell(report: &mut Report, s: &Station, player: &Player, tcp: &Tcp, pumped: &Pumped) {
     report.add(STATIONS[s.which].0.as_bytes());
     number(report, ": connect ms ", s.f.connect_ms);
     number(report, ", secure ms ", s.f.secure_ms);
@@ -415,7 +435,8 @@ fn tell(report: &mut Report, s: &Station, player: &Player, tcp: &Tcp) {
     number(report, ", hz ", player.hz());
     // Decoding, in thousandths of the time played.
     number(report, ", decode/1000 ", s.f.decode_us.checked_div(s.f.playing_ms).unwrap_or(0));
-    number(report, ", longest turn ms ", s.f.gap_ms);
+    number(report, ", late ", pumped.late);
+    number(report, ", longest wait us ", pumped.longest_us);
     number(report, ", KB in ", tcp.st.bytes_in / 1024);
     number(report, ", out of order ", tcp.st.held + tcp.st.dropped_order);
     number(report, ", bad sums ", tcp.st.bad_sum);
@@ -465,13 +486,15 @@ fn listen(
     let mut go = Some(0usize);
     let start = radio.now_ms();
     let (mut keyed, mut shown, mut turned) = (start, start.wrapping_sub(SHOW_EVERY_MS), ticks());
+    let mut pumped = Pumped { at: ticks(), longest_us: 0, late: 0 };
     loop {
         let now = radio.now_ms();
-        let gap = us_since(turned) / 1000;
+        let gap = us_since(turned);
         turned = ticks();
         if s.step == Step::Fetching && fetch.phase == Phase::Playing && s.filling.is_none() {
-            s.f.gap_ms = s.f.gap_ms.max(gap);
-            s.f.playing_ms += gap;
+            let us = s.f.playing_us + gap;
+            s.f.playing_ms += us / 1000;
+            s.f.playing_us = us % 1000;
         }
 
         if let Some(which) = go.take() {
@@ -480,6 +503,7 @@ fn listen(
             player.clear();
             (player.sound.muted, player.sound.short_halves) = (true, 0);
             (s.which, s.redirects, s.why, s.filling, s.began, s.f) = (which, 0, "", None, now, Figures::default());
+            (pumped.longest_us, pumped.late) = (0, 0);
             fetch.url.set(STATIONS[which].1.as_bytes());
             s.name(now, fetch);
         }
@@ -492,7 +516,7 @@ fn listen(
                 found = found.or(dns::answer(question, m));
             }
         });
-        player.sound.pump(true);
+        pump(&mut player.sound, &mut pumped);
         tcp.poll(&mut radio.segments(), now);
         if tcp.st.bytes_in != s.bytes {
             (s.bytes, s.heard) = (tcp.st.bytes_in, now);
@@ -591,7 +615,7 @@ fn listen(
                         }
                         if s.filling.is_none() {
                             let t = ticks();
-                            let more = player.turn(&mut |b| fetch.sound(tcp, tls, b));
+                            let more = player.turn(&mut |b, sound| fetch.sound(tcp, tls, b, &mut || pump(sound, &mut pumped)));
                             s.f.decode_us = s.f.decode_us.wrapping_add(us_since(t));
                             if !more && player.sound.level() < audio::HALF_FRAMES as u32 {
                                 if fetch.ended(tcp, tls) {
@@ -624,12 +648,12 @@ fn listen(
                 }
             }
         }
-        player.sound.pump(true);
+        pump(&mut player.sound, &mut pumped);
 
         if radio.lost() {
             log!("the access point let us go");
             report.add(b"the access point let us go\n");
-            tell(report, &s, &player, tcp);
+            tell(report, &s, &player, tcp, &pumped);
             break;
         }
         if now.wrapping_sub(keyed) < KEYS_EVERY_MS {
@@ -642,7 +666,7 @@ fn listen(
             keys = if s.which + 1 == STATIONS.len() { KEY_RECOVERY } else { KEY_NEXT };
         }
         if keys != 0 && s.step != Step::Stopped {
-            tell(report, &s, &player, tcp);
+            tell(report, &s, &player, tcp, &pumped);
         }
         if keys & KEY_RECOVERY != 0 {
             break;
@@ -681,7 +705,7 @@ fn listen(
         line(10, "STALLS ", s.f.stalls);
         line(11, "SHORT HALVES ", player.sound.short_halves);
         line(12, "DECODE/1000 ", s.f.decode_us.checked_div(s.f.playing_ms).unwrap_or(0));
-        line(13, "LONGEST TURN MS ", s.f.gap_ms);
+        line(13, "LATE ", pumped.late);
     }
     tcp.abort(&mut radio.segments(), 0);
     panel::stop();

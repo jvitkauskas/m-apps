@@ -44,6 +44,47 @@ static const br_x509_pkey *get_pkey(const br_x509_class *const *c, unsigned *usa
 }
 static const br_x509_class ANY = {sizeof(any_t), start_chain, start_cert, append, end_cert, end_chain, get_pkey};
 
+/* A record can be 16 KiB, and takes longer to open than the sound's buffers last. So it's worked through in pieces, with
+ * the sound seen to between them (radio_tls_ack's breathe). */
+#define PIECE 1024u                               /* whole blocks, for both */
+static void (*breathe)(void *);
+static void *breathe_ctx;
+static void a_breath(void)
+{
+    if (breathe)
+        breathe(breathe_ctx);
+}
+static void ghash(void *y, const void *h, const void *data, size_t len)
+{
+    const unsigned char *p = data;
+    while (len > PIECE) {
+        br_ghash_ctmul32(y, h, p, PIECE);
+        p += PIECE;
+        len -= PIECE;
+        a_breath();
+    }
+    br_ghash_ctmul32(y, h, p, len);
+}
+static const br_block_ctr_class CTR;
+static void ctr_init(const br_block_ctr_class **c, const void *key, size_t len)
+{
+    br_aes_small_ctr_init((br_aes_small_ctr_keys *)c, key, len);
+    *c = &CTR;
+}
+static uint32_t ctr_run(const br_block_ctr_class *const *c, const void *iv, uint32_t cc_, void *data, size_t len)
+{
+    const br_aes_small_ctr_keys *k = (const br_aes_small_ctr_keys *)c;
+    unsigned char *p = data;
+    while (len > PIECE) {
+        cc_ = br_aes_small_ctr_run(k, iv, cc_, p, PIECE);
+        p += PIECE;
+        len -= PIECE;
+        a_breath();
+    }
+    return br_aes_small_ctr_run(k, iv, cc_, p, len);
+}
+static const br_block_ctr_class CTR = {sizeof(br_aes_small_ctr_keys), 16, 4, ctr_init, ctr_run};
+
 static const uint16_t SUITES[] = {
     BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
     BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384};
@@ -65,8 +106,8 @@ int radio_tls_start(const char *host, const void *entropy, void *buf, size_t len
     br_ssl_engine_set_prf_sha256(e, &br_tls12_sha256_prf);
     br_ssl_engine_set_prf_sha384(e, &br_tls12_sha384_prf);
     br_ssl_engine_set_gcm(e, &br_sslrec_in_gcm_vtable, &br_sslrec_out_gcm_vtable);
-    br_ssl_engine_set_aes_ctr(e, &br_aes_small_ctr_vtable);
-    br_ssl_engine_set_ghash(e, &br_ghash_ctmul32);
+    br_ssl_engine_set_aes_ctr(e, &CTR);
+    br_ssl_engine_set_ghash(e, &ghash);
     any.vtable = &ANY;
     br_ssl_engine_set_x509(e, &any.vtable);
     br_ssl_engine_set_buffer(e, buf, len, 0);
@@ -85,12 +126,16 @@ unsigned char *radio_tls_buf(unsigned which, size_t *len)
     default: *len = 0; return 0;
     }
 }
-void radio_tls_ack(unsigned which, size_t len)
+/* b, with ctx, is called now and then while it works. */
+void radio_tls_ack(unsigned which, size_t len, void (*b)(void *), void *ctx)
 {
+    breathe = b;
+    breathe_ctx = ctx;
     switch (which) {
     case BR_SSL_SENDREC: br_ssl_engine_sendrec_ack(&cc.eng, len); break;
     case BR_SSL_RECVREC: br_ssl_engine_recvrec_ack(&cc.eng, len); break;
     case BR_SSL_SENDAPP: br_ssl_engine_sendapp_ack(&cc.eng, len); br_ssl_engine_flush(&cc.eng, 0); break;
     case BR_SSL_RECVAPP: br_ssl_engine_recvapp_ack(&cc.eng, len); break;
     }
+    breathe = 0;
 }

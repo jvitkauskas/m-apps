@@ -71,14 +71,14 @@ impl Player {
         self.last = (left, right);
     }
 
-    /// A turn: takes what has come from read(), and puts a frame's sound in the ring, if there's room and enough of it.
+    /// A turn: takes what has come from read() (which sees to the sound if it's slow), and puts a frame's sound in the ring, if there's room and enough of it.
     /// False if there wasn't.
-    pub fn turn(&mut self, read: &mut dyn FnMut(&mut [u8]) -> usize) -> bool {
+    pub fn turn(&mut self, read: &mut dyn FnMut(&mut [u8], &mut Sound) -> usize) -> bool {
         if RING - self.sound.level() < MOST_PER_TURN {
             return false;
         }
         if self.have < FRAMES {
-            self.have += read(&mut self.input[self.have..]);
+            self.have += read(&mut self.input[self.have..], &mut self.sound);
         }
         if self.have < FRAMES {
             return false;
