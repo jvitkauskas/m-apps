@@ -11,7 +11,8 @@ SHARE_TEST ?=
 build/share-test.txt: FORCE
 	@mkdir -p build
 	@echo '$(SHARE_TEST)' | cmp -s - $@ || echo '$(SHARE_TEST)' > $@
-share_CFG := $(if $(filter leave,$(SHARE_TEST)),--cfg share_leave)
+# net_state_low: the network's state goes outside the slot, which is nearly full (apps/wifi/net.rs).
+share_CFG := --cfg net_state_low $(if $(filter leave,$(SHARE_TEST)),--cfg share_leave)
 share_DEPS := build/share-test.txt
 # The tick that keeps the buttons lit (kit/panel.rs) runs on the exception stack.
 share_EXCEPTION_STACK := 0x800

@@ -18,6 +18,7 @@ use crate::sha1hw;
 use crate::wifi_crypto::PmkJob;
 use crate::wifi_ip::{TCP_AT, WifiIp};
 use crate::wifi_sta::{self, Sta, State as Station};
+use core::mem::MaybeUninit;
 use kit::hw::sync_cpu;
 use kit::log::Hex;
 use kit::platform::{flash_init, flash_uid, hal_fault, hal_fault_clear, p33_and, p33_or, p33_read, p33_write};
@@ -228,28 +229,37 @@ pub struct State {
     stopped: bool,
 }
 
-static STATE: Global<State> = Global::new(State {
-    ip: WifiIp::new([0; 6], [0; 6], None),
-    sta: Sta::new([0; 6], None),
-    job: PmkJob::new(),
-    pmk: [0; 32],
-    mac: [0; 6],
-    started: false,
-    joined: false,
-    open_net: false,
-    found_regs: FoundRegs { en: 0, w28: 0, clock: [0; WL_CLOCK_N], analog: [0; WL_ANALOG_N] },
-    t_last: 0,
-    t_us: 0,
-    count: NO_COUNT,
-    rf: Rf::new(),
-    found: Ap::new(),
-    answers: 0,
-    probe_seq: 0,
-    lost: false,
-    quit: None,
-    asked_at: 0,
-    stopped: false,
-});
+impl State {
+    const fn new() -> State {
+        State {
+            ip: WifiIp::new([0; 6], [0; 6], None),
+            sta: Sta::new([0; 6], None),
+            job: PmkJob::new(),
+            pmk: [0; 32],
+            mac: [0; 6],
+            started: false,
+            joined: false,
+            open_net: false,
+            found_regs: FoundRegs { en: 0, w28: 0, clock: [0; WL_CLOCK_N], analog: [0; WL_ANALOG_N] },
+            t_last: 0,
+            t_us: 0,
+            count: NO_COUNT,
+            rf: Rf::new(),
+            found: Ap::new(),
+            answers: 0,
+            probe_seq: 0,
+            lost: false,
+            quit: None,
+            asked_at: 0,
+            stopped: false,
+        }
+    }
+}
+
+/// Set by claim(). Card Share, whose slot is nearly full, has it outside, as DMA is (net_state_low, in its app.mk).
+// Safety: as DMA's.
+#[cfg_attr(net_state_low, unsafe(link_section = ".dma"))]
+static STATE: Global<MaybeUninit<State>> = Global::new(MaybeUninit::uninit());
 
 /// The radio, which the app takes once.
 pub struct Radio {
@@ -433,7 +443,7 @@ impl Radio {
     /// Called once: there's one radio, and this is the only reference to its state and its buffers.
     pub unsafe fn claim() -> Radio {
         // Safety: as the caller has said, these are the only references to them.
-        unsafe { Radio { s: STATE.get(), dma: DMA.get() } }
+        unsafe { Radio { s: STATE.get().write(State::new()), dma: DMA.get() } }
     }
 
     /// Up to max frames waiting, each to f as its 802.11 frame, without the radio's header, with its RSSI.
