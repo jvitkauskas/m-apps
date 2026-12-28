@@ -50,7 +50,7 @@ fn checksum(src: u32, seg: &mut [u8]) {
 }
 
 fuzz!(|data| {
-    let mut t = Box::new(Tcp::new());
+    let mut t: Box<Tcp> = Box::new(Tcp::new());
     t.ip = US;
     t.listen(445, 536, 536);
     let mut w = Out { buf: [0; 600], room: 600 };
