@@ -46,24 +46,28 @@ pub fn dark() -> bool {
     DARK.load(Relaxed)
 }
 
-/// A colour as the theme has it: one of the names above, or any other, which stays as it is.
+/// The named colours, and what each is in Dark.
+static IN_DARK: [(u16, u16); 10] = [
+    (INK, rgb(230, 236, 244)),
+    (DIM, rgb(164, 176, 192)),
+    (FAINT, rgb(122, 134, 148)),
+    (LINE, rgb(54, 64, 80)),
+    (BLUE, rgb(76, 154, 240)),
+    (WORDMARK, rgb(84, 158, 232)),
+    (RED, rgb(240, 96, 88)),
+    (PAPER, rgb(24, 28, 36)),
+    (TRACK, rgb(48, 56, 68)),
+    (SHADOW, 0),
+];
+
+/// A colour as the theme has it: one of the names above, or any other, which stays as it is. Out of line, as it's in
+/// everything that draws, once for each shape or text.
+#[inline(never)]
 pub fn tone(c: u16) -> u16 {
     if !dark() {
         return if c == PAPER { WHITE } else { c };
     }
-    match c {
-        INK => rgb(230, 236, 244),
-        DIM => rgb(164, 176, 192),
-        FAINT => rgb(122, 134, 148),
-        LINE => rgb(54, 64, 80),
-        BLUE => rgb(76, 154, 240),
-        WORDMARK => rgb(84, 158, 232),
-        RED => rgb(240, 96, 88),
-        PAPER => rgb(24, 28, 36),
-        TRACK => rgb(48, 56, 68),
-        SHADOW => 0,
-        _ => c,
-    }
+    IN_DARK.iter().find(|t| t.0 == c).map_or(c, |t| t.1)
 }
 
 /// The two faces.

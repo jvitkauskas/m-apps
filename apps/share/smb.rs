@@ -86,21 +86,27 @@ pub trait Fs {
 
 // --- bytes ------------------------------------------------------------------------------------------------------
 
+#[inline(never)]
 fn rd16(b: &[u8], o: usize) -> u16 {
     match b.get(o..o + 2) { Some(s) => u16::from_le_bytes([s[0], s[1]]), None => 0 }
 }
+#[inline(never)]
 fn rd32(b: &[u8], o: usize) -> u32 {
     match b.get(o..o + 4) { Some(s) => u32::from_le_bytes([s[0], s[1], s[2], s[3]]), None => 0 }
 }
+#[inline(never)]
 fn rd64(b: &[u8], o: usize) -> u64 {
     rd32(b, o) as u64 | (rd32(b, o + 4) as u64) << 32
 }
+#[inline(never)]
 fn wr16(b: &mut [u8], o: usize, v: u16) {
     if let Some(s) = b.get_mut(o..o + 2) { s.copy_from_slice(&v.to_le_bytes()) }
 }
+#[inline(never)]
 fn wr32(b: &mut [u8], o: usize, v: u32) {
     if let Some(s) = b.get_mut(o..o + 4) { s.copy_from_slice(&v.to_le_bytes()) }
 }
+#[inline(never)]
 fn wr64(b: &mut [u8], o: usize, v: u64) {
     if let Some(s) = b.get_mut(o..o + 8) { s.copy_from_slice(&v.to_le_bytes()) }
 }

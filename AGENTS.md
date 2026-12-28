@@ -99,6 +99,7 @@ These were all seen on real units unless they say otherwise.
 - **A `static` that isn't all zeros is stored in the file.** Give a big one an all-zero start, as `fat::Volume::new()` has.
 - **Globals are `kit::Global`.** `read()` and `set()` for small `Copy` values, and `unsafe get()` once, in `main`, for the rest, passed down as `&mut`. The canvas and the pixel picture are claimed the same way, once.
 - **Size against speed:** apps are built for size (`opt-level=z`). Put `#[cfg_attr(target_arch = "pi32v2", optimize(speed))]` on what has to keep time, as mp3's decoder and WiFi's key have: building a whole app at `2` made both half as big again.
+- **An app has 316 KB for its code, `.bss` and stacks together,** and Card Share, Files and Radio have been close to it. Big buffers can go in the 38 KB below the slot (`link_section = ".dma"`, as in `apps/files/main.rs`): nothing clears it before `main`, so write each before it's read. The launcher has 48 KB, and what doesn't have to last while an app runs goes below the slot too. `#[inline(never)]` on a small helper that's called all over, such as `canvas::tone()`, saved more than anything else in the code.
 - **Compare with `llvm-nm -S --size-sort -C build/<board>/<app>.elf`** when a change makes an app bigger than expected.
 
 ## What needs a person

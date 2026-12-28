@@ -48,6 +48,8 @@ fn put_byte(c: u8) {
     write(16, total.wrapping_add(1));
 }
 
+// Out of line, these two, as every log!() in an app calls them.
+#[inline(never)]
 fn number(mut value: u32, base: u32, width: u8, pad: u8) {
     let mut digits = [0u8; 10];
     let mut n = 0;
@@ -79,11 +81,16 @@ impl Arg for &str {
     }
 }
 
+#[inline(never)]
+fn bytes(s: &[u8]) {
+    for &c in s {
+        put_byte(c);
+    }
+}
+
 impl Arg for &[u8] {
     fn put(self) {
-        for &c in self {
-            put_byte(c);
-        }
+        bytes(self)
     }
 }
 

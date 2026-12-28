@@ -9,6 +9,7 @@ mod qoi;
 mod scene;
 
 use catalog::{App, Catalog, MOST};
+use core::mem::MaybeUninit;
 use kit::app::{AppLaunch, LAUNCH_FORMAT, THEME_DARK, THEME_LIGHT};
 use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT, board_init, board_restore};
 use kit::fat::{Error, Volume, until_zero};
@@ -52,7 +53,10 @@ struct Work {
 // It ends below the log, at 0x01C7F000 (kit/log.rs).
 const _: () = assert!(size_of::<Work>() <= load::APP.largest as usize);
 
-static VOLUME: Global<Volume> = Global::new(Volume::new());
+/// Below the slots, where an app may write: it's mounted again after each. Set by main.
+// Safety: a NOLOAD section of the slot's linker script, for buffers alone: nothing there is code or the kit's.
+#[cfg_attr(target_arch = "pi32v2", unsafe(link_section = ".dma"))]
+static VOLUME: Global<MaybeUninit<Volume>> = Global::new(MaybeUninit::uninit());
 /// An app with the kit's header gets told its folder (kit/app.rs's AppLaunch). The record stays in the launcher's RAM,
 /// which the app leaves alone.
 static LAUNCH: Global<AppLaunch> = Global::new(AppLaunch::empty());
@@ -666,6 +670,8 @@ fn main(lsb_mhz: u32) -> i32 {
         // Safety: no app is in the slot until the load below, after the work area's last use.
         let w = unsafe { work() };
         panel::start(st.board == 2);
+        // An app may have written over it.
+        let volume = volume.write(Volume::new());
         let choice = choose(volume, w, &mut st, lsb_mhz);
         panel::stop();
         let a = match choice {

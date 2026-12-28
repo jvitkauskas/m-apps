@@ -343,8 +343,9 @@ impl<'a> Scene<'a> {
         self.bubbles[i] = Bubble { x, y, r, speed, phase, ox: x >> 4, oy: y >> 4 };
     }
 
-    /// colour c at alpha a (0..16) over the layer at i
-    #[inline(always)]
+    /// colour c at alpha a (0..16) over the layer at i. Out of line: five places call it, and inlined it's 100 bytes.
+    #[inline(never)]
+    #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     fn over(&mut self, i: usize, c: u16, a: u32) {
         if a == 0 {
             return;
@@ -723,8 +724,8 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// The bubbles a step on, which Dark has none of. `dirty` is called with each rectangle that needs drawing again, and the scene as it is
-    /// then.
+    /// The bubbles a step on, which Dark has none of. `dirty` is called with each rectangle that needs drawing again, and
+    /// the scene as it is then.
     pub fn step(&mut self, mut dirty: impl FnMut(&Scene<'_>, i32, i32, i32, i32)) {
         if canvas::dark() {
             return;

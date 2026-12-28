@@ -21,11 +21,20 @@ SECTIONS {
         . = ALIGN(8); __bss_end = .;
     } > slot
     .stacks (NOLOAD) : {
+#ifndef APP_EXCEPTION_LOW
         __exception_stack_bottom = .; . += APP_EXCEPTION_STACK; __exception_stack_top = .;
+#endif
         __main_stack_bottom = .; . += APP_STACK; __main_stack_top = .;
     } > slot
     __ram_end = .;
-    .dma (NOLOAD) : { *(.dma .dma.*) } > low
+    .dma (NOLOAD) : {
+#ifdef APP_EXCEPTION_LOW
+        /* An app's that starts others: nothing is on this stack while one runs, so it can be where they write. */
+        . = ALIGN(8);
+        __exception_stack_bottom = .; . += APP_EXCEPTION_STACK; __exception_stack_top = .;
+#endif
+        *(.dma .dma.*)
+    } > low
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.llvm_addrsig) }
     ASSERT(__payload_end - ORIGIN(slot) + 8 <= LENGTH(slot), "the file, with its trailer, doesn't fit the slot")
 }

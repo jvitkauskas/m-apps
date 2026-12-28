@@ -53,7 +53,10 @@ static FILES: Global<Files> = Global::new(Files::new());
 static LIST: Global<List> = Global::new(List::new());
 static ROOM_BUFFER: Global<Aligned<ROOM>> = Global::new(Aligned([0; ROOM]));
 static ROWS: Global<[text::Row; text::MOST_ROWS]> = Global::new([text::Row::EMPTY; text::MOST_ROWS]);
-static STRIP: Global<Strip> = Global::new(Strip::new());
+// Below the slot, to keep it for the rest: what's drawn, and what it's drawn from. Nothing clears these before main.
+// Safety: a NOLOAD section of the slot's linker script, for buffers alone: nothing there is code or the kit's.
+#[unsafe(link_section = ".dma")]
+static STRIP: Global<MaybeUninit<Strip>> = Global::new(MaybeUninit::uninit());
 static DECODER: Global<minimp3::Mp3Dec> = Global::new(minimp3::Mp3Dec::new());
 static PCM: Global<[i16; minimp3::MAX_SAMPLES_PER_FRAME]> = Global::new([0; minimp3::MAX_SAMPLES_PER_FRAME]);
 static CHUNK_BUFFER: Global<Aligned<CHUNK>> = Global::new(Aligned([0; CHUNK]));
@@ -61,7 +64,11 @@ static INPUT_BUFFER: Global<[u8; INPUT]> = Global::new([0; INPUT]);
 static RING_BUFFER: Global<[[i16; 2]; RING as usize]> = Global::new([[0; 2]; RING as usize]);
 
 /// Off the stack, as they're 5 KB each and the MP3 decoder needs 17 of its 32.
+// Safety: as STRIP's.
+#[unsafe(link_section = ".dma")]
 static LOOK: Global<MaybeUninit<Look>> = Global::new(MaybeUninit::uninit());
+// Safety: as STRIP's.
+#[unsafe(link_section = ".dma")]
 static MODEL: Global<MaybeUninit<Model>> = Global::new(MaybeUninit::uninit());
 
 kit::app!(main);
@@ -178,7 +185,7 @@ fn main(lsb_mhz: u32) -> i32 {
     let mut clock = Clock { ms: 0, ticks: TIMER_COUNT.read() };
     // Safety: each is taken once, here.
     let (files, list, room, rows, strip) =
-        unsafe { (FILES.get(), LIST.get(), &mut ROOM_BUFFER.get().0, ROWS.get(), STRIP.get()) };
+        unsafe { (FILES.get(), LIST.get(), &mut ROOM_BUFFER.get().0, ROWS.get(), STRIP.get().write(Strip::new())) };
     let (decoder, pcm, chunk, input, ring) =
         unsafe { (DECODER.get(), PCM.get(), CHUNK_BUFFER.get(), INPUT_BUFFER.get(), RING_BUFFER.get()) };
     board_init(board == 2);

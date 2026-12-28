@@ -28,6 +28,7 @@ RUST_OPT ?= z
 ifeq ($(RUST_OPT),z)
 LINK += -mllvm -inline-minsize-hint-threshold=50
 endif
+# The linker optimises each app at O2: O3 makes them up to 7 KB bigger, by copying more into the code built for size too.
 # A panic (-C panic=immediate-abort) is the compiler's trap: btbclr, which the CPU takes as an illegal instruction,
 # so it ends in the guard's crash handler (kit/app.rs) with the log saying where.
 RUST_LIB := lib/rustlib/pi32v2-unknown-none/lib
@@ -152,7 +153,7 @@ build/$(1)/logread.ld: $(MB)/tools/target.ld.S Makefile
 build/$(1)/logread.o: kit/logread/main.rs build/$(1)/rust/libmboot.rlib Makefile
 	$(RUSTC) $$(call rust_flags,$(RUST_OPT)) --crate-name logread --crate-type lib --emit=obj --extern mboot=build/$(1)/rust/libmboot.rlib -L build/$(1)/rust $$< -o $$@
 build/$(1)/logread.elf: build/$(1)/logread.o build/$(1)/rust/mboot.o $(RUNTIME) build/$(1)/logread.ld
-	$(LINK) --plugin-opt=O3 --relax --gc-sections -T build/$(1)/logread.ld -o $$@ $$(filter %.o,$$^)
+	$(LINK) --plugin-opt=O2 --relax --gc-sections -T build/$(1)/logread.ld -o $$@ $$(filter %.o,$$^)
 build/$(1)/logread.bin: build/$(1)/logread.elf
 	$(OBJCOPY) -O binary -j .text $$< $$@
 endef
@@ -170,9 +171,9 @@ build/$(2)/$(1)/$(1).o: $$(wildcard apps/$(1)/*.rs apps/$(1)/*/*.rs apps/$(1)/ap
 		--extern kit=build/$(2)/rust/libkit.rlib -L build/$(2)/rust apps/$(1)/main.rs -o $$@
 build/$(2)/$(1)/app.ld: kit/app.ld.S $$(wildcard apps/$(1)/app.mk) Makefile
 	@mkdir -p $$(@D)
-	$(CLANG) -E -P -x c -DAPP_STACK=$$(or $$($(1)_STACK),$(APP_STACK_DEFAULT)) -DAPP_EXCEPTION_STACK=$$(or $$($(1)_EXCEPTION_STACK),$(APP_EXCEPTION_STACK_DEFAULT)) -DAPP_ORIGIN=$$(or $$($(1)_ORIGIN),0x1c30000) -DAPP_LENGTH=$$(or $$($(1)_LENGTH),0x4f000) -DAPP_LOW=$$(or $$($(1)_LOW),0x1c16800) $$< -o $$@
+	$(CLANG) -E -P -x c -DAPP_STACK=$$(or $$($(1)_STACK),$(APP_STACK_DEFAULT)) -DAPP_EXCEPTION_STACK=$$(or $$($(1)_EXCEPTION_STACK),$(APP_EXCEPTION_STACK_DEFAULT)) -DAPP_ORIGIN=$$(or $$($(1)_ORIGIN),0x1c30000) -DAPP_LENGTH=$$(or $$($(1)_LENGTH),0x4f000) $$(if $$($(1)_EXCEPTION_LOW),-DAPP_EXCEPTION_LOW) -DAPP_LOW=$$(or $$($(1)_LOW),0x1c16800) $$< -o $$@
 build/$(2)/$(1).elf: build/$(2)/start.o build/$(2)/$(1)/$(1).o build/$(2)/rust/kit.o build/$(2)/rust/mboot.o $(RUNTIME) build/$(2)/$(1)/app.ld
-	$(LINK) --plugin-opt=O3 --relax --gc-sections -T build/$(2)/$(1)/app.ld -Map build/$(2)/$(1).map -o $$@ $$(filter %.o,$$^)
+	$(LINK) --plugin-opt=O2 --relax --gc-sections -T build/$(2)/$(1)/app.ld -Map build/$(2)/$(1).map -o $$@ $$(filter %.o,$$^)
 build/$(2)/$(1).app: build/$(2)/$(1).elf $(MB)/tools/stage2.py
 	$(OBJCOPY) -O binary -j .text $$< build/$(2)/$(1).raw
 	python3 $(MB)/tools/stage2.py --app $(2) build/$(2)/$(1).raw $$@
