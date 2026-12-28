@@ -182,12 +182,16 @@ fn ok_keys(board: u32) -> &'static [u8] {
 }
 
 /// Joins, showing each step: why it failed, or None. r.step is where it got to.
-fn test(radio: &mut Radio, canvas: &mut Canvas, ssid: &[u8], pass: &[u8], r: &mut Joined) -> Note {
+fn test(radio: &mut Radio, canvas: &mut Canvas, board: u32, ssid: &[u8], pass: &[u8], r: &mut Joined) -> Note {
+    // The panel's tick is off, so the join looks at HOME itself.
+    kit::keys::init(board == 2);
+    let keys: &[u8] = if board == 2 { b"SEQ REC CANCEL" } else { b"HOME CANCEL" };
     let why = radio.join(
         ssid,
         pass,
+        kit::keys::back_held,
         |step| {
-            screens::test(canvas, ssid, step, false, None, &Joined::default(), b"Testing", DIM, b"");
+            screens::test(canvas, ssid, step, false, None, &Joined::default(), b"Testing", DIM, keys);
             canvas.send_all(&mut Plain);
         },
         r,
@@ -434,9 +438,9 @@ impl App {
 
     // ---- testing ----
 
-    /// With the lights off: no key works meanwhile, and the radio is tuned.
+    /// With the lights off, as the radio is tuned. HOME stops it, and no other key works meanwhile.
     fn test(&mut self, ssid: &[u8], pass: &[u8], r: &mut Joined) -> Note {
-        panel::dark(|| test(&mut self.radio, self.canvas, ssid, pass, r))
+        panel::dark(|| test(&mut self.radio, self.canvas, self.s.board, ssid, pass, r))
     }
 
     /// A test's result, shown until PLAY or HOME.
@@ -480,6 +484,13 @@ impl App {
                 self.show_result(ssid, None, &r, said.as_bytes(), if error.is_some() { RED } else { GREEN }, ok_keys(board));
                 *note = Some(said);
                 return error.is_none();
+            }
+            // Stopped by HOME: back to the password, or the list.
+            if why == Some(network::STOPPED) {
+                if ask {
+                    continue;
+                }
+                return false;
             }
             let keys: &[u8] = match (ask, board == 2) {
                 (true, true) => b"SEQ REC EDIT",
@@ -643,6 +654,9 @@ impl App {
                     screens::ACTION_TEST => {
                         let mut r = Joined::default();
                         let why = self.test(net.ssid(), net.pass(), &mut r);
+                        if why == Some(network::STOPPED) {
+                            continue;
+                        }
                         let (top, colour): (&[u8], u16) = if why.is_some() { (b"Didn't join", RED) } else { (b"It works", GREEN) };
                         self.show_result(net.ssid(), why, &r, top, colour, ok_keys(self.s.board));
                     }

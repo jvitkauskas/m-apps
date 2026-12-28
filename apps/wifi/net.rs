@@ -11,7 +11,8 @@ use crate::bsp::fm1_time::{self, TICKS_PER_US, ticks};
 use crate::bsp::fm1_wifi::{self as wifi, Buf};
 use crate::frames;
 use crate::network::{
-    Ap, Joined, OPEN, OTHER, STEP_ADDRESS, STEP_FINDING, STEP_JOINING, STEP_KEY, STEP_RADIO, STEPS, WRONG_PASSWORD,
+    Ap, Joined, OPEN, OTHER, STEP_ADDRESS, STEP_FINDING, STEP_JOINING, STEP_KEY, STEP_RADIO, STEPS, STOPPED,
+    WRONG_PASSWORD,
 };
 use crate::sha1hw;
 use crate::wifi_crypto::PmkJob;
@@ -29,6 +30,8 @@ const STEP_TRIES: u32 = 6;
 const ATTEMPTS: u32 = 3;
 const HANDSHAKE_MS: u32 = 6000;
 const DHCP_MS: u32 = 15000;
+/// How often a join asks whether to stop.
+const ASK_MS: u32 = 20;
 const RX_MOST: u32 = 1600;
 
 const RX_BYTES: usize = 4 * ((RX_MOST as usize + 8) / 4 + 1);
@@ -219,6 +222,10 @@ pub struct State {
     /// The access point told us to go (deauthentication, disassociation) while serving.
     #[allow(dead_code)] // (read by apps/share)
     lost: bool,
+    /// While joining: says whether to stop, when it was last asked, and whether it has said so.
+    quit: Option<fn() -> bool>,
+    asked_at: u32,
+    stopped: bool,
 }
 
 static STATE: Global<State> = Global::new(State {
@@ -239,6 +246,9 @@ static STATE: Global<State> = Global::new(State {
     answers: 0,
     probe_seq: 0,
     lost: false,
+    quit: None,
+    asked_at: 0,
+    stopped: false,
 });
 
 /// The radio, which the app takes once.
@@ -257,6 +267,17 @@ impl State {
 
     fn now_ms(&mut self) -> u32 {
         (self.now_us() / 1000) as u32
+    }
+
+    /// Whether the join was told to stop. Every wait in a join asks this.
+    fn stopping(&mut self) -> bool {
+        let Some(quit) = self.quit else { return false };
+        let now = self.now_ms();
+        if !self.stopped && now.wrapping_sub(self.asked_at) >= ASK_MS {
+            self.asked_at = now;
+            self.stopped = quit();
+        }
+        self.stopped
     }
 }
 
@@ -475,7 +496,7 @@ impl Radio {
     fn listen(&mut self, channel: u32, f: &mut dyn FnMut(&mut State, &mut Tx, &[u8], i8)) {
         wifi::set_channel(channel);
         let t0 = self.s.now_ms();
-        while self.s.now_ms().wrapping_sub(t0) < LISTEN_MS {
+        while self.s.now_ms().wrapping_sub(t0) < LISTEN_MS && !self.s.stopping() {
             self.receive(24, f);
         }
         app::feed();
@@ -527,13 +548,16 @@ impl Radio {
         transmit(&mut s.count, &mut self.dma.tx, (at + RATES.len()) as u32, 0);
     }
 
-    /// Sends a request until the state moves on from state, a few times.
+    /// Sends a request until the state moves on from state, a few times. False if it didn't, or was told to stop.
     fn step(&mut self, state: Station, build: fn(&mut State, &mut [u8]) -> u32) -> bool {
         self.send(build);
         let mut tries = 1;
         let mut t0 = self.s.now_ms();
         while self.s.sta.state == state {
             self.receive(24, &mut on_join_rx);
+            if self.s.stopping() {
+                return false;
+            }
             if self.s.now_ms().wrapping_sub(t0) >= STEP_MS {
                 let tried = tries;
                 tries += 1;
@@ -553,6 +577,9 @@ impl Radio {
         let mut why = "It didn't answer";
         self.s.count = NO_COUNT;
         for attempt in 1..=ATTEMPTS {
+            if self.s.stopping() {
+                break;
+            }
             let s = &mut *self.s;
             wifi_sta::set_mac_regs(&s.mac, &s.found.bssid, u32::from(s.found.channel));
             s.sta = Sta::new(s.mac, Some(rand_bytes));
@@ -561,7 +588,7 @@ impl Radio {
             s.sta.state = Station::Auth;
             self.send(|s, b| s.sta.build_deauth(b));
             let t0 = self.s.now_ms();
-            while self.s.now_ms().wrapping_sub(t0) < 150 {
+            while self.s.now_ms().wrapping_sub(t0) < 150 && !self.s.stopping() {
                 self.receive(24, &mut |_, _, _, _| {});
             }
             if !self.step(Station::Auth, build_auth) || self.s.sta.state != Station::Assoc {
@@ -581,6 +608,7 @@ impl Radio {
             while self.s.sta.state != Station::Connected
                 && self.s.sta.state != Station::Failed
                 && self.s.now_ms().wrapping_sub(t0) < HANDSHAKE_MS
+                && !self.s.stopping()
             {
                 self.receive(24, &mut on_join_rx);
                 app::feed();
@@ -599,8 +627,22 @@ impl Radio {
 
     /// Joins and asks DHCP for an address: None, or why not, in words. status is told each step as it starts, and r
     /// says how far it got. Whether it's open or WPA2 is what the network says when heard; pass is ignored for an open
-    /// one.
-    pub fn join(&mut self, ssid: &[u8], pass: &[u8], mut status: impl FnMut(u8), r: &mut Joined) -> Option<&'static str> {
+    /// one. quit is asked every ASK_MS whether to stop, as the panel's tick is off meanwhile: then it's STOPPED.
+    pub fn join(
+        &mut self, ssid: &[u8], pass: &[u8], quit: fn() -> bool, status: impl FnMut(u8), r: &mut Joined,
+    ) -> Option<&'static str> {
+        (self.s.quit, self.s.stopped) = (Some(quit), false);
+        let why = self.join_steps(ssid, pass, status, r);
+        self.s.quit = None;
+        if why.is_some() && self.s.stopped {
+            // The router isn't left waiting.
+            self.leave();
+            return Some(STOPPED);
+        }
+        why
+    }
+
+    fn join_steps(&mut self, ssid: &[u8], pass: &[u8], mut status: impl FnMut(u8), r: &mut Joined) -> Option<&'static str> {
         *r = Joined::default();
         let mut at = |r: &mut Joined, step: u8| {
             r.step = step;
@@ -618,6 +660,9 @@ impl Radio {
         let mut pass_n = 0;
         while pass_n < FIND_PASSES && self.s.found.rssi == -128 {
             for ch in 1..=13 {
+                if self.s.stopping() {
+                    return Some(STOPPED);
+                }
                 wifi::set_channel(ch);
                 self.probe(ssid);
                 self.listen(ch, &mut |s, _, m, rssi| on_find(s, ssid, m, rssi));
@@ -648,6 +693,9 @@ impl Radio {
             let s = &mut *self.s;
             s.job.begin(pass, ssid);
             while !s.job.step(256, &mut s.pmk) {
+                if s.stopping() {
+                    return Some(STOPPED);
+                }
                 app::feed();
             }
             log!("key made in ", self.s.now_ms().wrapping_sub(t0), " ms");
@@ -673,6 +721,9 @@ impl Radio {
         let t0 = self.s.now_ms();
         let (mut offered, mut away) = (false, false);
         while self.s.ip.ip == 0 {
+            if self.s.stopping() {
+                return Some(STOPPED);
+            }
             self.receive(8, &mut |s, tx, f, _| {
                 away |= sent_away(s, f);
                 on_data(s, tx, f);

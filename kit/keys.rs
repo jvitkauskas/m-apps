@@ -107,6 +107,12 @@ pub fn init(smk: bool) {
     }
 }
 
+/// Whether BACK is down now, for what keeps the panel's tick off while it works, as joining a network does. After
+/// init(), and not while the tick reads the keys. It takes about 0.2 ms.
+pub fn back_held() -> bool {
+    read_matrix().1 & BACK != 0
+}
+
 /// What the matrix says now: piano keys and buttons closed.
 fn read_matrix() -> (u32, u32) {
     let (mut piano, mut buttons) = (0, 0);

@@ -343,7 +343,9 @@ fn run(lsb: u32) -> i32 {
         screen.model.step = network::STEP_RADIO;
         screen.show(State::Joining);
         let mut joined = Joined::default();
-        let why = radio.join(ssid, net.pass(), |step| {
+        // HOME leaves while it joins too, when the panel's tick is off.
+        kit::keys::init(board == 2);
+        let why = radio.join(ssid, net.pass(), kit::keys::back_held, |step| {
             screen.model.step = step;
             screen.draw(0);
         }, &mut joined);
@@ -362,6 +364,10 @@ fn run(lsb: u32) -> i32 {
         }
         if let Some(why) = why {
             log!("join: ", why);
+            if why == network::STOPPED {
+                leave = true;
+                break;
+            }
             screen.model.why = why;
             // Heard, yet not one it can join, or not with this password: trying again won't help.
             if why == network::WRONG_PASSWORD || (joined.step == network::STEP_FINDING && joined.rssi != 0) {
@@ -395,7 +401,7 @@ fn run(lsb: u32) -> i32 {
         let mut lost_before = losses(&tcp.st);
         tcp.ip = screen.model.ip;
         tcp.rand = Some(bsp::fm1_ble::rng32);
-        // Off while it joins, when no key works and the radio is tuned. HOME leaves from here on.
+        // Off while it joins, when the radio is tuned and join() looks at HOME itself.
         panel::start(board == 2);
         panel::light_keys(0, KEY_RECOVERY);
         while panel::board_keys() & KEY_RECOVERY != 0 {

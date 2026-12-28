@@ -636,11 +636,15 @@ fn run(board: u32, lsb: u32) {
         let mut radio = unsafe { Radio::claim() };
         let network = &networks.net[networks.in_use.min(networks.count - 1)];
         let name = Line::theirs(network.ssid());
-        message(strip, look, model, "Joining WiFi", name.as_str(), "");
+        message(strip, look, model, "Joining WiFi", name.as_str(), exit);
+        // HOME leaves while it joins too, when the panel's tick is off.
+        keys::init(smk);
         let mut joined = Joined::default();
-        if let Some(why) = radio.join(network.ssid(), network.pass(), |_| {}, &mut joined) {
+        if let Some(why) = radio.join(network.ssid(), network.pass(), keys::back_held, |_| {}, &mut joined) {
             log!("join: ", why);
-            trouble = Some(("Can't join the WiFi", why));
+            if why != network::STOPPED {
+                trouble = Some(("Can't join the WiFi", why));
+            }
         } else {
             log!("joined in ", joined.ms, " ms, signal ", i32::from(joined.rssi), " dBm");
             let Shared::Reader(reader) = shared.write(Shared::Reader(Reader::new())) else { return };

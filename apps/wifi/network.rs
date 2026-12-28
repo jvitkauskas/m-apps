@@ -47,6 +47,8 @@ pub const STEPS: u8 = 5;
 
 /// Why a join failed, when trying again won't help.
 pub const WRONG_PASSWORD: &str = "Wrong password";
+/// Not a failure: the app's `quit` said to stop.
+pub const STOPPED: &str = "Stopped";
 
 /// How a join went.
 #[derive(Clone, Copy, Default)]
