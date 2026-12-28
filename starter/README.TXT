@@ -39,6 +39,7 @@ The apps
   network in the WiFi app first. It hasn't been tried on an SMK-37 yet.
 - Sampler: records a computer or phone over USB, and saves it as a WAV in the
   card's samples folder. It hasn't been tried on an SMK-37 yet.
+- Settings: shows the launcher's apps as a list, icons or tiles.
 - Slots: keeps firmware and its settings on the card, and swaps between them.
 - Unbricker: repairs a broken FM-1 or SMK-37 with this unit and a USB-C cable.
 - USB Disk: shows the card to a computer as a USB drive, to copy files.

@@ -8,10 +8,12 @@ mod qoi;
 #[path = "../apps/picker/scene.rs"]
 mod scene;
 
-use scene::{ICON, ICON_BYTES, Layer, SIZE, Scene, TILES, Tile};
+use kit::settings::View;
+use scene::{ICON, ICON_BYTES, Layer, SIZE, Scene, Tile};
 use std::io::Write;
 
 const PIXELS: usize = (SIZE * SIZE) as usize;
+const TILES: u32 = 3;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -63,10 +65,10 @@ fn main() {
             s.clear_tiles();
             let mut slot = 0;
             while slot < TILES && first + slot < count {
-                s.tile(slot, &apps[(first + slot) as usize], first + slot == selection);
+                s.app(View::Tiles, slot, &apps[(first + slot) as usize], first + slot == selection);
                 slot += 1;
             }
-            s.more(first > 0, first + TILES < count);
+            s.more(View::Tiles, first, count);
             let at = format!("SEQ REC EXIT   {} / {}", selection + 1, count - 1);
             let at = if selection + 1 < count { at.as_bytes() } else { b"SEQ REC EXIT" };
             s.bar(at, b"< > MOVE   SEQ PLAY START", b"", 0);

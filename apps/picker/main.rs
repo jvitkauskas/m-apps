@@ -14,14 +14,17 @@ use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT, board_init, board
 use kit::fat::{Error, Volume, until_zero};
 use kit::hw::{Reg, sync_cpu};
 use kit::load::{self, APP_ADDRESS};
+use kit::settings::{self, Settings, View};
 use kit::{Aligned, Global, app, card, log, panel};
-use scene::{BAR_Y, ICON, ICON_BYTES, Layer, SIZE, Scene, TILES, Tile};
+use scene::{BAR_Y, ICON, ICON_BYTES, Layer, SIZE, Scene, Tile};
 
 const ICON_CACHE: usize = 32768;
 const ICON_FILE_MAX: u32 = 8192;
 const FRAME_MS: u32 = 25;
 const REPEAT_FIRST_MS: u32 = 400;
 const REPEAT_MS: u32 = 120;
+/// A description too long for its place waits this many frames, slides a pixel a frame, and waits again.
+const SLIDE_WAIT: i32 = 40;
 const T4_CON: Reg = Reg::at::<0x10800>();
 const T4_CNT: Reg = Reg::at::<0x10804>();
 const T4_PRD: Reg = Reg::at::<0x10808>();
@@ -125,11 +128,13 @@ struct Listing {
     count: usize,
     more: bool,
     card_ok: bool,
+    /// as the card's settings have it
+    view: View,
 }
 
 /// The apps in /MBOOT/APPS, then their icons into the cache while there's room.
 fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Error>, Listing) {
-    let mut listing = Listing { count: 0, more: false, card_ok: false };
+    let mut listing = Listing { count: 0, more: false, card_ok: false, view: Settings::DEFAULT.menu };
     card::open(lsb_mhz);
     let sectors = card::start_card(lsb_mhz);
     listing.card_ok = sectors != 0;
@@ -137,7 +142,7 @@ fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Er
     if listing.card_ok {
         card::fast(lsb_mhz);
         let mut more = false;
-        error = find_apps(volume, sectors, w.catalog, &mut more).err();
+        error = find_apps(volume, sectors, w.catalog, &mut more, &mut listing.view).err();
         if error.is_none() {
             listing.count = w.catalog.count;
             listing.more = more;
@@ -165,10 +170,16 @@ fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Er
     (error, listing)
 }
 
-fn find_apps(volume: &mut Volume, sectors: u32, catalog: &mut Catalog, more: &mut bool) -> Result<(), Error> {
+fn find_apps(volume: &mut Volume, sectors: u32, catalog: &mut Catalog, more: &mut bool, view: &mut View) -> Result<(), Error> {
     volume.mount(sectors)?;
     let mut folder = volume.root();
     volume.folder(&mut folder, b"MBOOT      ", "NO /MBOOT/APPS")?;
+    if let Ok(Some(file)) = volume.find(folder, settings::NAME) {
+        let text = &mut catalog.meta[..(file.size as usize).min(settings::MOST)];
+        if volume.read(&file, 0, text) {
+            *view = Settings::read(text).menu;
+        }
+    }
     volume.folder(&mut folder, b"APPS       ", "NO /MBOOT/APPS")?;
     catalog::read(volume, folder, catalog, more)
 }
@@ -193,6 +204,16 @@ struct Screen<'w> {
     icon_cache: &'w [u8; ICON_CACHE],
     icon_rgba: &'w mut [u8; ICON_BYTES],
     board: u32,
+    view: View,
+    slide: Slide,
+}
+
+/// The marked app's description, sliding in its place when it's too long for it.
+struct Slide {
+    frame: i32,
+    /// how far it is now, and how far it goes; 0 when it fits
+    by: i32,
+    over: i32,
 }
 
 fn draw(scene: &Scene<'_>, strip: &mut [[u8; 2]], x0: i32, y0: i32, x1: i32, y1: i32) {
@@ -225,7 +246,7 @@ fn letter_for(name: &[u8]) -> u8 {
     b'?'
 }
 
-impl Screen<'_> {
+impl<'w> Screen<'w> {
     fn count(&self) -> u32 {
         self.apps.len() as u32
     }
@@ -244,19 +265,55 @@ impl Screen<'_> {
         self.scene.step(|scene, x0, y0, x1, y1| draw(scene, strip, x0, y0, x1, y1));
     }
 
-    /// app i, or the way back after the last, into slot
-    fn tile(&mut self, slot: u32, i: u32, selected: bool) {
+    fn draw_at(&mut self, [x0, y0, x1, y1]: [i32; 4]) {
+        self.draw(x0, y0, x1, y1);
+    }
+
+    /// What app i is, or the way back after the last.
+    fn about(&self, i: u32) -> &'w [u8] {
+        self.apps.get(i as usize).map_or(BACK_ABOUT, |a| until_zero(&a.text.about))
+    }
+
+    /// The description from its start, for a newly marked app.
+    fn slide_start(&mut self, slot: u32, i: u32) {
+        self.slide = Slide { frame: 0, by: 0, over: scene::about_over(self.view, slot, self.about(i)) };
+    }
+
+    /// The description a frame on.
+    fn slide_step(&mut self, slot: u32, i: u32) {
+        let s = &mut self.slide;
+        if s.over == 0 {
+            return;
+        }
+        s.frame += 1;
+        if s.frame > SLIDE_WAIT + s.over + SLIDE_WAIT {
+            s.frame = 0;
+        }
+        let by = (s.frame - SLIDE_WAIT).clamp(0, s.over);
+        if by != s.by {
+            s.by = by;
+            let at = self.scene.slide(self.view, slot, self.about(i), by);
+            self.draw_at(at);
+        }
+    }
+
+    /// app i, or the way back after the last, into slot, and List's panel if it's marked
+    fn app(&mut self, slot: u32, i: u32, selected: bool) {
+        let view = self.view;
         let i = i as usize;
         if i >= self.apps.len() {
             let back = Tile {
                 name: b"Back",
-                about: b"To the bootloader's menu",
+                about: BACK_ABOUT,
                 version: b"",
                 icon: None,
                 colour: 0x8c71,
                 letter: b'<',
             };
-            self.scene.tile(slot, &back, selected);
+            self.scene.app(view, slot, &back, selected);
+            if selected && view == View::List {
+                self.scene.panel(&back);
+            }
             return;
         }
         let a = &self.apps[i];
@@ -272,9 +329,13 @@ impl Screen<'_> {
             colour: colour_for(&a.id),
             letter: letter_for(&a.text.name),
         };
-        self.scene.tile(slot, &t, selected);
+        self.scene.app(view, slot, &t, selected);
+        if selected && view == View::List {
+            self.scene.panel(&t);
+        }
     }
 
+    /// The bar as the view has it.
     fn bar(&mut self, selection: u32, note: &[u8], colour: u16) {
         let mut at = Line::new();
         at.push(if self.board == 2 { b"SEQ REC EXIT" } else { b"HOME EXIT" });
@@ -284,19 +345,60 @@ impl Screen<'_> {
             at.push(b" / ");
             at.number(self.count());
         }
+        if self.view == View::Icons {
+            at.push(if self.board == 2 { b"   SEQ PLAY START" } else { b"   PLAY START" });
+            let (line, colour) = if note.is_empty() { (self.about(selection), None) } else { (note, Some(colour)) };
+            self.scene.about_bar(line, colour, at.get());
+            return;
+        }
         let keys = self.keys();
         self.scene.bar(at.get(), keys, note, colour);
     }
 
     fn layout(&mut self, first: u32, selection: u32) {
         self.scene.clear_tiles();
+        let (across, down) = scene::grid(self.view);
         let mut s = 0;
-        while s < TILES && first + s <= self.count() {
-            self.tile(s, first + s, first + s == selection);
+        while s < across * down && first + s <= self.count() {
+            self.app(s, first + s, first + s == selection);
             s += 1;
         }
-        self.scene.more(first > 0, first + TILES <= self.count());
+        self.scene.more(self.view, first / across, self.count() / across + 1);
     }
+
+    /// The mark from one slot to another, when nothing else moves, on the screen too.
+    fn mark(&mut self, first: u32, was: u32, now: u32) {
+        let places = [scene::place(self.view, now - first), scene::place(self.view, was - first)];
+        if self.view == View::Tiles {
+            // Their rows can overlap: the marked one first.
+            self.layout(first, now);
+            let [[_, b0, _, b1], [_, a0, _, a1]] = places;
+            self.draw(0, b0, SIZE, b1);
+            if a0 < b0 { self.draw(0, a0, SIZE, a1.min(b0)) } else { self.draw(0, a0.max(b1), SIZE, a1) }
+            return;
+        }
+        self.scene.clear(places[0]);
+        self.scene.clear(places[1]);
+        if self.view == View::List {
+            self.scene.clear(scene::PANEL);
+        }
+        self.app(was - first, was, false);
+        self.app(now - first, now, true);
+        self.draw_at(places[0]);
+        self.draw_at(places[1]);
+        if self.view == View::List {
+            self.draw_at(scene::PANEL);
+        }
+    }
+}
+
+const BACK_ABOUT: &[u8] = b"To the bootloader's menu";
+
+/// The first app showing, at the start of a row, for `selection` to be among them: moved no further than it has to.
+fn first_for(view: View, first: u32, selection: u32) -> u32 {
+    let (across, down) = scene::grid(view);
+    let row = selection / across;
+    (first / across).clamp((row + 1).saturating_sub(down), row) * across
 }
 
 // ---- keys ----
@@ -441,6 +543,8 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         icon_cache: &lists.icon_cache.0,
         icon_rgba,
         board: st.board,
+        view: listing.view,
+        slide: Slide { frame: 0, by: 0, over: 0 },
     };
     let mut noted = false;
     if let Some(e) = error {
@@ -450,13 +554,16 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         screen.scene.bar(b"", back, b"", 0);
         st.selection = 0;
     } else {
-        if st.selection < st.first || st.selection >= st.first + TILES {
-            st.first = if st.selection >= TILES - 1 { st.selection - (TILES - 1) } else { 0 };
-        }
+        st.first = first_for(screen.view, st.first, st.selection);
         screen.layout(st.first, st.selection);
         let note = st.note.take();
         noted = note.is_some();
         screen.bar(st.selection, note.as_ref().map_or(b"", Line::get), scene::RED);
+        screen.slide_start(st.selection - st.first, st.selection);
+        if noted && screen.view == View::Icons {
+            // The note has the description's place.
+            screen.slide.over = 0;
+        }
     }
     screen.draw(0, 0, SIZE, SIZE);
     // What does something glows, and the rest is dark. HOME goes back, and so does PLAY with nothing to start.
@@ -489,26 +596,19 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         if to != st.selection {
             let (was, old_first) = (st.selection, st.first);
             st.selection = to;
-            if st.selection < st.first {
-                st.first = st.selection;
-            } else if st.selection >= st.first + TILES {
-                st.first = st.selection - (TILES - 1);
-            }
-            screen.layout(st.first, st.selection);
+            st.first = first_for(screen.view, st.first, st.selection);
+            screen.slide_start(st.selection - st.first, st.selection);
             screen.bar(st.selection, b"", 0);
             if st.first == old_first {
-                // Only the two tiles that changed, whose rows can overlap: the marked one first.
-                let (a0, a1) = scene::tile_rows(was - st.first);
-                let (b0, b1) = scene::tile_rows(st.selection - st.first);
-                screen.draw(0, b0, SIZE, b1);
-                if a0 < b0 { screen.draw(0, a0, SIZE, a1.min(b0)) } else { screen.draw(0, a0.max(b1), SIZE, a1) }
+                screen.mark(st.first, was, st.selection);
             } else {
+                screen.layout(st.first, st.selection);
                 screen.draw(0, 0, SIZE, BAR_Y);
             }
-            // The bar's note goes with the first move.
-            let [x0, y0, x1, y1] = if noted { [0, BAR_Y, SIZE, SIZE] } else { scene::BAR_AT };
+            // The bar's note goes with the first move. Icons' bar has the description.
+            let all = noted || screen.view == View::Icons;
             noted = false;
-            screen.draw(x0, y0, x1, y1);
+            screen.draw_at(if all { [0, BAR_Y, SIZE, SIZE] } else { scene::BAR_AT });
             if !SCRIPT.is_empty() {
                 log!("moved to ", st.selection, " in ", ms_since(frame), " ms");
             }
@@ -517,6 +617,9 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
             continue;
         }
         screen.step();
+        if error.is_none() {
+            screen.slide_step(st.selection - st.first, st.selection);
+        }
         app::feed();
         while ms_since(frame) < FRAME_MS {}
     }

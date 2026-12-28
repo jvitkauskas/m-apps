@@ -33,6 +33,7 @@ pub mod pixel;
 mod pixel_font;
 pub mod pot;
 pub mod reg;
+pub mod settings;
 pub mod textentry;
 pub mod tick;
 pub mod usb_audio;

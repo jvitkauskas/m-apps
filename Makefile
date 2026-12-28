@@ -19,9 +19,9 @@ MB := m-bootloader
 # The apps are Rust: the kit (kit/lib.rs) is a library, the drivers are m-bootloader's crate (m-bootloader/rust), and
 # each app is a crate of its own (apps/<app>/main.rs). rustc writes bitcode, and the linker optimises each app as one
 # program with the kit, the drivers and `core`, as it did the C.
-APPS := hello crashtest hangtest panictest filetest usbdisk slots tone mp3 jpeg wifi share sampler files radio
+APPS := hello crashtest hangtest panictest filetest usbdisk slots tone mp3 jpeg wifi share sampler files radio settings
 # Built once more as universal apps, in build/any.
-UNIVERSAL_APPS := hello usbdisk slots mp3 wifi share sampler files radio
+UNIVERSAL_APPS := hello usbdisk slots mp3 wifi share sampler files radio settings
 # Rust's optimisation level: z, the smallest, with -inline-minsize-hint-threshold (pi32v2-llvm 23.1.6-2), as
 # m-bootloader has it. An app can have its own: <name>_OPT := 2.
 RUST_OPT ?= z
@@ -47,7 +47,8 @@ menu_LENGTH := 0x8000
 menu_STACK := 0x1000
 picker_ORIGIN := 0x1c0a800
 picker_LENGTH := 0xc000
-picker_STACK := 0x2000
+# Its deepest calls use under 3 KiB, by the disassembly.
+picker_STACK := 0x1800
 # WIFI_TEST=autotest builds the WiFi app that needs no keys. What it's built with is remembered, so changing it
 # builds the app again.
 WIFI_TEST ?=
@@ -213,7 +214,7 @@ share_LICENSES := LICENSES/Apache-2.0.txt LICENSES/OFL-1.1-Barlow.txt
 notice = sed 's|@SOURCE@|$(SOURCE)|' apps/$(1)/NOTICE.TXT > $(2); for l in $($(1)_LICENSES); do printf '\n' >> $(2); cat $$l >> $(2); done
 
 # make card BOARD=smk37: build/smk37/card/MBOOT, the launcher and these apps in their folders, to copy to a card.
-CARD_APPS := hello usbdisk slots tone mp3 unbrick wifi share sampler files radio
+CARD_APPS := hello usbdisk slots tone mp3 unbrick wifi share sampler files radio settings
 card: build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN $(foreach a,$(CARD_APPS),build/$(BOARD)/$(a).app)
 	rm -rf build/$(BOARD)/card
 	mkdir -p build/$(BOARD)/card/MBOOT/APPS
@@ -227,7 +228,7 @@ card: build/$(BOARD)/MENU.BIN build/$(BOARD)/LAUNCH.BIN $(foreach a,$(CARD_APPS)
 # make starter: build/release/m-apps-sd-card.zip, a first card for someone new to m-apps, for either unit: the
 # launcher and STARTER_APPS, all one build for both (build/any), with starter/README.TXT and a sample /WIFI.TXT
 # (starter/WIFI.TXT), to unpack onto a FAT32 card's root. Made the same way each time (tools/card_zip.py).
-STARTER_APPS := files mp3 radio sampler slots unbrick usbdisk wifi share
+STARTER_APPS := files mp3 radio sampler settings slots unbrick usbdisk wifi share
 starter:
 	$(MAKE) card BOARD=any CARD_APPS="$(STARTER_APPS)"
 	cp starter/README.TXT starter/WIFI.TXT build/any/card/

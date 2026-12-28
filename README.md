@@ -10,7 +10,7 @@ An app is one file. The same file can be started from an SD card, over MIDI, or 
 - **MIDI:** m-bootloader 2.2's MIDI mode and RAM stage can load and run an app, but nothing public sends one yet. M-Flasher's page has no button for it.
 - **Firmware slots:** `slots` below keeps whole flash images on the card, and swaps between them with no computer.
 - **Sound:** `mp3` below plays MP3 files from the card, and has run on an SMK-37.
-- **SD card:** `picker` below is a launcher for the bootloader's `SD CARD` item: the apps on the card as tiles over rising bubbles, after the Wii's Homebrew Channel. It has run on an SMK-37, not yet on an FM-1.
+- **SD card:** `picker` below is a launcher for the bootloader's `SD CARD` item: the apps on the card as icons, a list or tiles over rising bubbles, after the Wii's Homebrew Channel. It has run on an SMK-37, not yet on an FM-1.
 
 Writing apps with an agent? Start with [AGENTS.md](AGENTS.md), which has the loop, the rules and the traps found so far.
 
@@ -141,7 +141,7 @@ fn main(lsb_mhz: u32) -> i32 {
 
 ### picker
 
-The launcher for the card: the apps in `/MBOOT/APPS` as tiles over rising bubbles, each with its name, a line about it, its version and an icon, and it starts the one you choose. It needs a card mod, the same as `usbdisk`. It comes in two parts:
+The launcher for the card: the apps in `/MBOOT/APPS` over rising bubbles, and it starts the one you choose. It shows them as a list, six at a time, as icons, nine at a time, or as tiles, three at a time, which `settings` below changes. A description too long for its place slides while its app is marked. It needs a card mod, the same as `usbdisk`. It comes in two parts:
 
 - `build/<board>/MENU.BIN` (`apps/menu`), which the bootloader's `SD CARD` item runs, loads the launcher and runs it. Stage 2 only has 32 KiB.
 - `build/<board>/LAUNCH.BIN` (`apps/picker`) is the launcher. It runs from `0x01C0A800`, with 48 KiB, which an app that returns leaves alone (m-bootloader's SPEC §11.8), so it's still there when the app ends. Its lists and pictures go in the apps' slot until it loads an app, and it reads the card again after one.
@@ -158,9 +158,9 @@ Each app has a folder of its own in `/MBOOT/APPS`, as the Homebrew Channel has t
 /MBOOT/APPS/MP3/...            the app's own files
 ```
 
-`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi, share, sampler, files and radio. Copy it to the card's root.
+`make card BOARD=smk37` (or `fm1`) builds all of that in `build/smk37/card/MBOOT`, for these apps: hello, usbdisk, slots, tone, mp3, unbrick, wifi, share, sampler, files, radio and settings. Copy it to the card's root.
 
-**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, Files, MP3 Player, Radio, Sampler, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
+**A first card:** `make starter` builds `build/release/m-apps-sd-card.zip` for someone new to m-apps. It holds the launcher, Card Share, Files, MP3 Player, Radio, Sampler, Settings, Slots, Unbricker, USB Disk and WiFi, all one build for both units (`build/any`), with a sample `/WIFI.TXT` and a `README.TXT` on setting up the card (`starter/`). Unpacked onto a FAT32 card's root, it's ready. `make release` makes it too, so CI builds it on every push: a run's `m-apps-sd-card-<commit>` artifact downloads as a zip of the card's root, and a tag's release has `m-apps-sd-card.zip`.
 
 `META.TXT` is plain text, lines of `key=value`, and every line is optional:
 
@@ -172,7 +172,7 @@ version=1.0
 
 Without a name, the launcher shows the folder's. Other keys are skipped, as is anything past the first 512 bytes. A folder without `BOOT.APP` isn't listed.
 
-An icon is 44 × 44 pixels, as QOI with transparency, and the launcher rounds its corners. `python3 tools/icon.py picture.png ICON.QOI` makes one from any picture (it needs Pillow). Without one, the tile has the name's first letter on a colour.
+An icon is 44 × 44 pixels, as QOI with transparency, and the launcher rounds its corners. `python3 tools/icon.py picture.png ICON.QOI` makes one from any picture (it needs Pillow). Without one, the app has its name's first letter on a colour.
 
 To run it without the bootloader's menu, with the card set up:
 
@@ -241,6 +241,10 @@ A test of the chip's JPEG decoder (`JL_JPG` at `0x41900`): it decodes five pictu
 - **The pictures** are drawn by `apps/jpeg/images.py`, which writes `images.rs`. With a second argument it also saves the JPEGs, to compare a decode with on a computer: a build with `jpeg_CFG='--cfg jpeg_dump="n"'` leaves picture n's planes in RAM. For 4:4:4 they came within 3 levels of Pillow's.
 
 It's a test for now, not on the card.
+
+### settings
+
+How the launcher shows the apps: PLAY (SEQ PLAY on the SMK-37) changes Menu between List, Icons and Tiles, and HOME (SEQ REC) leaves. It's kept in `/MBOOT/SETTINGS.TXT`, a line of `menu=list`, `menu=icons` or `menu=tiles`, which can be changed on a computer too. Without the file it's List. The launcher reads it whenever it reads the card (`kit/settings.rs`).
 
 ### slots
 
@@ -384,4 +388,4 @@ MIT, as m-bootloader is. See [LICENSE](LICENSE). Some parts have their own licen
 
 The MPL-2.0 and Apache-2.0 texts are in `LICENSES/`, with the font's licence.
 
-**A built app carries its own notice.** An app with any of these in it has a `NOTICE.TXT` beside it on the card and in its release tar, as these licences ask of a copy given to someone: what's under which licence, by whom, a link to the source it was built from, and the font licences in full. `make card` writes it from `apps/<app>/NOTICE.TXT`, with `@SOURCE@` made the commit's (or tag's) address, then each file in `<app>_LICENSES` in the `Makefile`. The launcher's is `apps/picker/NOTICE.TXT`, in `/MBOOT`. Today these have one: `tone` and `mp3` (MPL-2.0 sound output; `mp3` also the MPL-2.0 tick, panel, keys and VOL knob, and credits minimp3), `files` (the same as `mp3`, and the typing, the Barlow font), `slots` (MPL-2.0 tick, panel, keys and typing, the Barlow font), `usbdisk` (MPL-2.0 tick, panel and keys, the Barlow font), the launcher (the MPL-2.0 tick, panel and keys, the Barlow font), `unbrick` (the DejaVu glyphs), `wifi` (the MPL-2.0 and Apache-2.0 radio and WiFi stack, tick, panel, keys and typing, the Barlow font; the Apache-2.0 text in full), `share` (the same stack, tick, panel and keys, the Barlow font), `radio` (what `share` and `mp3` have, the typing, and BearSSL's license), and `sampler` (MPL-2.0 sound output, USB audio, tick, panel, keys, typing and VOL knob, the Barlow font). An app using none of them needs no notice: `hello`, `crashtest`, `hangtest` and `jpeg` are MIT throughout.
+**A built app carries its own notice.** An app with any of these in it has a `NOTICE.TXT` beside it on the card and in its release tar, as these licences ask of a copy given to someone: what's under which licence, by whom, a link to the source it was built from, and the font licences in full. `make card` writes it from `apps/<app>/NOTICE.TXT`, with `@SOURCE@` made the commit's (or tag's) address, then each file in `<app>_LICENSES` in the `Makefile`. The launcher's is `apps/picker/NOTICE.TXT`, in `/MBOOT`. Today these have one: `tone` and `mp3` (MPL-2.0 sound output; `mp3` also the MPL-2.0 tick, panel, keys and VOL knob, and credits minimp3), `files` (the same as `mp3`, and the typing, the Barlow font), `slots` (MPL-2.0 tick, panel, keys and typing, the Barlow font), `usbdisk` and `settings` (MPL-2.0 tick, panel and keys, the Barlow font), the launcher (the MPL-2.0 tick, panel and keys, the Barlow font), `unbrick` (the DejaVu glyphs), `wifi` (the MPL-2.0 and Apache-2.0 radio and WiFi stack, tick, panel, keys and typing, the Barlow font; the Apache-2.0 text in full), `share` (the same stack, tick, panel and keys, the Barlow font), `radio` (what `share` and `mp3` have, the typing, and BearSSL's license), and `sampler` (MPL-2.0 sound output, USB audio, tick, panel, keys, typing and VOL knob, the Barlow font). An app using none of them needs no notice: `hello`, `crashtest`, `hangtest` and `jpeg` are MIT throughout.
