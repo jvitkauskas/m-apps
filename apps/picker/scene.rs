@@ -2,6 +2,7 @@
 //! The launcher's screen: a light background, bubbles rising behind everything, and a layer of tiles and text over
 //! them. Only the bubbles move, so a frame redraws just the rectangles they pass through. It draws into memory only, so
 //! it also builds on a computer (tests/scene_host.rs).
+use kit::canvas::{self, BLUE, DIM, FAINT, INK, LINE, PAPER, WORDMARK, tone};
 use kit::font::{FONT_B, FONT_XS, Font};
 use kit::settings::View;
 
@@ -18,12 +19,6 @@ pub const RED: u16 = 0xc8a4;
 const fn rgb(r: u32, g: u32, b: u32) -> u16 {
     ((r & 0xf8) << 8 | (g & 0xfc) << 3 | b >> 3) as u16
 }
-const INK: u16 = rgb(40, 52, 66);
-const DIM: u16 = rgb(108, 120, 134);
-const FAINT: u16 = rgb(150, 160, 172);
-const LINE: u16 = rgb(196, 206, 218);
-const BLUE: u16 = rgb(56, 136, 228);
-const WORDMARK: u16 = rgb(70, 140, 215);
 const BUBBLES: usize = 12;
 const TILE_X: i32 = 8;
 const TILE_W: i32 = 224;
@@ -216,8 +211,11 @@ fn first_line(f: &Font, s: &[u8], w: i32) -> usize {
 
 const BAYER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
-/// near white at the top, a cool pale blue-grey at the bottom, dithered
+/// near white at the top, a cool pale blue-grey at the bottom, dithered; black in Dark
 fn back(x: i32, y: i32) -> u16 {
+    if canvas::dark() {
+        return 0;
+    }
     let d = u32::from(BAYER[((y & 3) * 4 + (x & 3)) as usize]);
     let y = y as u32;
     let r = 246 - y * 22 / N as u32 + d / 2;
@@ -310,6 +308,11 @@ pub fn about_over(view: View, slot: u32, about: &[u8]) -> i32 {
     about_at(view, slot).map_or(0, |(_, _, w)| (text_w(&FONT_XS, about, 8) - w).max(0))
 }
 
+/// How much of the bar's white there is over the background: none in Dark.
+fn bar_alpha() -> u32 {
+    if canvas::dark() { 0 } else { 9 }
+}
+
 // ---- the scene ----
 
 impl<'a> Scene<'a> {
@@ -365,6 +368,7 @@ impl<'a> Scene<'a> {
         if a == 0 || i >= end {
             return;
         }
+        let c = tone(c);
         if a >= 16 {
             self.layer.colour[i..end].fill(c);
             self.layer.alpha[i..end].fill(16);
@@ -379,7 +383,7 @@ impl<'a> Scene<'a> {
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     #[allow(clippy::too_many_arguments)]
     fn shape(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16, a: u32, soft: i32, ring: i32) {
-        let m = soft / 2 + 1;
+        let (c, m) = (tone(c), soft / 2 + 1);
         let alpha = |px: i32, py: i32| {
             let d = distance(px, py, x, y, w, h, r);
             let mut k = cover(d, soft);
@@ -408,9 +412,17 @@ impl<'a> Scene<'a> {
         }
     }
 
+    /// A soft shadow, which black has none of.
+    fn shadow(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, a: u32) {
+        if !canvas::dark() {
+            self.shape(x, y, w, h, r, rgb(30, 50, 80), a, 10, 0);
+        }
+    }
+
     /// s with the pen at x and the face's top at y, scale/8 times its size, smoothed when scaled: the pen after it
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     fn text(&mut self, x: i32, y: i32, f: &Font, s: &[u8], c: u16, scale: i32) -> i32 {
+        let c = tone(c);
         let mut pen = x * 8;
         for &ch in s {
             let gi = f.glyph(ch);
@@ -522,7 +534,7 @@ impl<'a> Scene<'a> {
     fn cell(&mut self, slot: u32, t: &Tile<'_>, marked: bool) {
         let [x, y, ..] = place(View::Icons, slot);
         if marked {
-            self.shape(x + 1, y + 1, CELL_W - 2, CELL_H - 2, TILE_R, 0xffff, 15, 1, 0);
+            self.shape(x + 1, y + 1, CELL_W - 2, CELL_H - 2, TILE_R, PAPER, 15, 1, 0);
             self.shape(x + 1, y + 1, CELL_W - 2, CELL_H - 2, TILE_R, BLUE, 16, 1, 2);
         }
         self.icon(x + (CELL_W - ICON as i32) / 2, y + 4, ICON as i32, t);
@@ -543,7 +555,7 @@ impl<'a> Scene<'a> {
     /// List's panel, which is clear: what the marked app is.
     pub fn panel(&mut self, t: &Tile<'_>) {
         let (x, y, w, h) = (TILE_X, PANEL_Y, TILE_W, PANEL_H);
-        self.shape(x, y, w, h, TILE_R, 0xffff, 15, 1, 0);
+        self.shape(x, y, w, h, TILE_R, PAPER, 15, 1, 0);
         self.shape(x, y, w, h, TILE_R, LINE, 16, 1, 1);
         self.icon(x + 8, y + (h - PANEL_ICON) / 2, PANEL_ICON, t);
         let (left, room) = (x + 52, w - 60);
@@ -563,10 +575,10 @@ impl<'a> Scene<'a> {
         let Some((x, y, w)) = about_at(view, slot) else { return [0; 4] };
         let at = [x, y, x + w, y + i32::from(FONT_XS.h)];
         // What's behind it: a marked tile, or the bar.
-        let (alpha, colour) = if view == View::Tiles { (15, DIM) } else { (9, INK) };
+        let (alpha, colour) = if view == View::Tiles { (15, DIM) } else { (bar_alpha(), INK) };
         self.clear(at);
         for row in at[1]..at[3] {
-            self.over_row((row * N + x) as usize, (row * N + x + w) as usize, 0xffff, alpha);
+            self.over_row((row * N + x) as usize, (row * N + x + w) as usize, PAPER, alpha);
         }
         self.clip = (x, x + w);
         if by == 0 {
@@ -582,12 +594,12 @@ impl<'a> Scene<'a> {
     fn tile(&mut self, slot: u32, t: &Tile<'_>, selected: bool) {
         let (x, y, w, h) = (TILE_X, TILE_Y0 + slot as i32 * TILE_STEP, TILE_W, TILE_H);
         // shadow
-        self.shape(x, y + 3, w, h, TILE_R, rgb(30, 50, 80), if selected { 5 } else { 3 }, 10, 0);
+        self.shadow(x, y + 3, w, h, TILE_R, if selected { 5 } else { 3 });
         if selected {
             // glow
             self.shape(x - 3, y - 3, w + 6, h + 6, TILE_R + 3, BLUE, 6, 8, 0);
         }
-        self.shape(x, y, w, h, TILE_R, 0xffff, if selected { 15 } else { 12 }, 1, 0);
+        self.shape(x, y, w, h, TILE_R, PAPER, if selected { 15 } else { 12 }, 1, 0);
         self.shape(x, y, w, h, TILE_R, if selected { BLUE } else { LINE }, 16, 1, if selected { 2 } else { 1 });
         self.icon(x + 7, y + 6, ICON as i32, t);
         let vw = if t.version.is_empty() { 0 } else { text_w(&FONT_XS, t.version, 8) };
@@ -625,8 +637,8 @@ impl<'a> Scene<'a> {
     /// A panel instead of the tiles, for a card that can't be read or has no apps.
     pub fn message(&mut self, title: &[u8], mut s: &[u8]) {
         let (x, y, w, h) = (20, 40, N - 40, 120);
-        self.shape(x, y + 3, w, h, 14, rgb(30, 50, 80), 4, 10, 0);
-        self.shape(x, y, w, h, 14, 0xffff, 15, 1, 0);
+        self.shadow(x, y + 3, w, h, 14, 4);
+        self.shape(x, y, w, h, 14, PAPER, 15, 1, 0);
         self.shape(x, y, w, h, 14, LINE, 16, 1, 1);
         self.text(x + (w - text_w(&FONT_B, title, 8)) / 2, y + 16, &FONT_B, title, INK, 8);
         // the text by words, on up to four lines
@@ -644,7 +656,7 @@ impl<'a> Scene<'a> {
         self.layer.alpha[(BAR_Y * N) as usize..].fill(0);
         let (top, below, end) = ((BAR_Y * N) as usize, ((BAR_Y + 1) * N) as usize, PIXELS);
         self.over_row(top, below, LINE, 16);
-        self.over_row(below, end, 0xffff, 9);
+        self.over_row(below, end, 0xffff, bar_alpha());
     }
 
     /// Icons' bar: what the marked app is, or a note in its colour, and the keys under it.
@@ -683,7 +695,7 @@ impl<'a> Scene<'a> {
             // the bubbles on this row
             let mut on = [&self.bubbles[0]; BUBBLES];
             let mut n = 0;
-            for b in &self.bubbles {
+            for b in self.bubbles.iter().filter(|_| !canvas::dark()) {
                 let (cy, cx, r) = (b.y >> 4, b.x >> 4, b.r);
                 if y >= cy - r && y < cy + r && cx + r > x0 && cx - r < x1 {
                     on[n] = b;
@@ -711,9 +723,12 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// The bubbles a step on. `dirty` is called with each rectangle that needs drawing again, and the scene as it is
+    /// The bubbles a step on, which Dark has none of. `dirty` is called with each rectangle that needs drawing again, and the scene as it is
     /// then.
     pub fn step(&mut self, mut dirty: impl FnMut(&Scene<'_>, i32, i32, i32, i32)) {
+        if canvas::dark() {
+            return;
+        }
         for i in 0..BUBBLES {
             let b = &mut self.bubbles[i];
             b.ox = b.x >> 4;

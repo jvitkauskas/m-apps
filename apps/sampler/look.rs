@@ -165,6 +165,19 @@ const LAUNCHER: Theme = Theme {
     ink: canvas::BLUE,
 };
 
+/// The launcher's in Dark.
+const DARK: Theme = Theme {
+    bg: 0,
+    panel: rgb(24, 28, 36),
+    panel2: rgb(48, 56, 68),
+    line: rgb(54, 64, 80),
+    faint: rgb(122, 134, 148),
+    dim: rgb(164, 176, 192),
+    text: rgb(230, 236, 244),
+    rec: rgb(240, 96, 88),
+    ink: rgb(76, 154, 240),
+};
+
 impl Theme {
     /// None unless all nine are there.
     fn read(s: &[u8]) -> Option<Theme> {
@@ -642,9 +655,17 @@ impl Look {
         Look { last: None, theme: LAUNCHER }
     }
 
-    /// Takes on a firmware's colours, if they're nine as Theme has them.
+    /// Takes on the theme the launcher said.
+    pub fn themed(&mut self) {
+        if canvas::dark() {
+            (self.theme, self.last) = (DARK, None);
+        }
+    }
+
+    /// Takes on a firmware's colours, if they're nine as Theme has them: those very ones, whatever the launcher said.
     pub fn dress(&mut self, look: &[u8]) {
         if let Some(theme) = Theme::read(look) {
+            canvas::set_dark(false);
             (self.theme, self.last) = (theme, None);
         }
     }

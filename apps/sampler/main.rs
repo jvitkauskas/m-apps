@@ -603,6 +603,7 @@ fn main(lsb_mhz: u32) -> i32 {
         call: None,
         warning: "",
     };
+    s.screen.look.themed();
     // A firmware's colours come with its call, so nothing is shown until the card is read.
     card::open(lsb_mhz);
     let sectors = card::start_card(lsb_mhz);

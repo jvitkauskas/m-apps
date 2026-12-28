@@ -634,6 +634,8 @@ fn cuts(work: &str) {
 }
 
 fn main() {
+    // DARK=1 draws it all in Dark.
+    kit::canvas::set_dark(std::env::var_os("DARK").is_some());
     let args: Vec<String> = std::env::args().collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[1..] {

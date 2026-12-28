@@ -63,7 +63,7 @@ The drivers are m-bootloader's Rust crate (the `m-bootloader` submodule, `rust/s
 | `kit::panel` | Every button, light and knob from a timer interrupt, so the lights stay steady while the app draws or reads the card: `start()` after `board_init()`, `light_keys(lit, glow)`, `board_keys()` in place of `kit::board`'s, and `stop()` before `board_restore()`. `scrolled()` moves a list by the SELECT knob, as `scan()` does. What does something now glows, HOME, which goes back in every app (SEQ REC on the SMK-37: `panel::back()`), too; what's going on is lit; the rest is dark |
 | `kit::audio` | Sound out, polled: fill a half buffer when one comes free |
 | `kit::pot` | The FM-1's VOL knob, polled, 0 to 1023. Not on the SMK-37, where its pin is the screen's clock |
-| `kit::canvas`, `kit::pixel` | The launcher's look, and the 90s look, drawn in RAM and sent as it changes |
+| `kit::canvas`, `kit::pixel` | The launcher's look, and the 90s look, drawn in RAM and sent as it changes. The canvas's named colors change in Dark: use `PAPER` for a card's fill, `WHITE` for what stays white, and `canvas::dark()` for a color of the app's own. `DARK=1` makes the screens' tests draw in Dark |
 
 Only `core` is there: no allocator, and no `std`.
 

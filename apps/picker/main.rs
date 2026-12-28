@@ -9,13 +9,13 @@ mod qoi;
 mod scene;
 
 use catalog::{App, Catalog, MOST};
-use kit::app::{AppLaunch, LAUNCH_FORMAT};
+use kit::app::{AppLaunch, LAUNCH_FORMAT, THEME_DARK, THEME_LIGHT};
 use kit::board::{KEY_NEXT, KEY_PREV, KEY_RECOVERY, KEY_SELECT, board_init, board_restore};
 use kit::fat::{Error, Volume, until_zero};
 use kit::hw::{Reg, sync_cpu};
 use kit::load::{self, APP_ADDRESS};
-use kit::settings::{self, Settings, View};
-use kit::{Aligned, Global, app, card, log, panel};
+use kit::settings::{self, Settings, Theme, View};
+use kit::{Aligned, Global, app, canvas, card, log, panel};
 use scene::{BAR_Y, ICON, ICON_BYTES, Layer, SIZE, Scene, Tile};
 
 const ICON_CACHE: usize = 32768;
@@ -128,13 +128,12 @@ struct Listing {
     count: usize,
     more: bool,
     card_ok: bool,
-    /// as the card's settings have it
-    view: View,
+    settings: Settings,
 }
 
 /// The apps in /MBOOT/APPS, then their icons into the cache while there's room.
 fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Error>, Listing) {
-    let mut listing = Listing { count: 0, more: false, card_ok: false, view: Settings::DEFAULT.menu };
+    let mut listing = Listing { count: 0, more: false, card_ok: false, settings: Settings::DEFAULT };
     card::open(lsb_mhz);
     let sectors = card::start_card(lsb_mhz);
     listing.card_ok = sectors != 0;
@@ -142,7 +141,7 @@ fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Er
     if listing.card_ok {
         card::fast(lsb_mhz);
         let mut more = false;
-        error = find_apps(volume, sectors, w.catalog, &mut more, &mut listing.view).err();
+        error = find_apps(volume, sectors, w.catalog, &mut more, &mut listing.settings).err();
         if error.is_none() {
             listing.count = w.catalog.count;
             listing.more = more;
@@ -170,14 +169,14 @@ fn read_list(volume: &mut Volume, w: &mut Lists<'_>, lsb_mhz: u32) -> (Option<Er
     (error, listing)
 }
 
-fn find_apps(volume: &mut Volume, sectors: u32, catalog: &mut Catalog, more: &mut bool, view: &mut View) -> Result<(), Error> {
+fn find_apps(volume: &mut Volume, sectors: u32, catalog: &mut Catalog, more: &mut bool, settings: &mut Settings) -> Result<(), Error> {
     volume.mount(sectors)?;
     let mut folder = volume.root();
     volume.folder(&mut folder, b"MBOOT      ", "NO /MBOOT/APPS")?;
     if let Ok(Some(file)) = volume.find(folder, settings::NAME) {
         let text = &mut catalog.meta[..(file.size as usize).min(settings::MOST)];
         if volume.read(&file, 0, text) {
-            *view = Settings::read(text).menu;
+            *settings = Settings::read(text);
         }
     }
     volume.folder(&mut folder, b"APPS       ", "NO /MBOOT/APPS")?;
@@ -459,8 +458,14 @@ fn run_app(a: &App, lsb_mhz: u32) -> i32 {
     let result = if a.launched_entry != 0 {
         // Safety: the only use of it, and the app only reads it.
         let launch = unsafe { LAUNCH.get() };
-        *launch =
-            AppLaunch { magic: *b"LNCH", format: LAUNCH_FORMAT, reserved: [0; 3], folder: a.folder, folder_name: a.id };
+        *launch = AppLaunch {
+            magic: *b"LNCH",
+            format: LAUNCH_FORMAT,
+            theme: if canvas::dark() { THEME_DARK } else { THEME_LIGHT },
+            reserved: [0; 2],
+            folder: a.folder,
+            folder_name: a.id,
+        };
         // Safety: the app was just loaded and checked, and load::launched_entry() found this entry inside it, which
         // kit/start.S's app_entry_launched is: an app's entry with the record as its second argument.
         let entry: extern "C" fn(u32, *const AppLaunch) -> i32 =
@@ -522,6 +527,7 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
     if let Some(e) = error {
         log!("list: ", e);
     }
+    canvas::set_dark(listing.settings.theme == Theme::Dark);
     log!(listing.count as u32, " apps", if listing.more { ", and more" } else { "" });
     let mut count = listing.count as u32;
     // The folder can have changed, as the app may have been what changed it.
@@ -543,7 +549,7 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
         icon_cache: &lists.icon_cache.0,
         icon_rgba,
         board: st.board,
-        view: listing.view,
+        view: listing.settings.menu,
         slide: Slide { frame: 0, by: 0, over: 0 },
     };
     let mut noted = false;
@@ -631,7 +637,7 @@ fn choose(volume: &mut Volume, w: &mut Work, st: &mut State, lsb_mhz: u32) -> Ch
     let mut starting = Line::new();
     starting.push(b"Starting ");
     starting.push(until_zero(&chosen.text.name));
-    screen.scene.bar(b"", b"", starting.get(), 0x3a6c);
+    screen.scene.bar(b"", b"", starting.get(), if canvas::dark() { canvas::INK } else { 0x3a6c });
     screen.draw(0, BAR_Y, SIZE, SIZE);
     Choice::App(chosen)
 }

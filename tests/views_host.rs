@@ -10,7 +10,7 @@ mod qoi;
 #[path = "../apps/picker/scene.rs"]
 mod scene;
 
-use kit::settings::{Settings, View};
+use kit::settings::{Settings, Theme, View};
 use scene::{ICON, ICON_BYTES, Layer, SIZE, Scene, Tile};
 
 type Frame = Vec<[u8; 2]>;
@@ -48,6 +48,8 @@ fn save(dir: &str, name: &str, f: &Frame) {
 }
 
 fn main() {
+    // DARK=1 draws it all in Dark.
+    kit::canvas::set_dark(std::env::var_os("DARK").is_some());
     let args: Vec<String> = std::env::args().collect();
     let (dir, icon_dir) = (&args[1], &args[2]);
     let icons: Vec<Option<[u8; ICON_BYTES]>> = APPS
@@ -145,11 +147,14 @@ fn main() {
     }
 
     // The settings' file.
-    for menu in View::ALL {
+    for (menu, theme) in View::ALL.into_iter().flat_map(|v| Theme::ALL.map(|t| (v, t))) {
         let mut text = [0; 64];
-        let n = Settings { menu }.write(&mut text);
-        assert_eq!(Settings::read(&text[..n]), Settings { menu });
+        let n = Settings { menu, theme }.write(&mut text);
+        assert_eq!(Settings::read(&text[..n]), Settings { menu, theme });
     }
+    // A file from before themes, and one theme that isn't.
+    assert_eq!(Settings::read(b"menu=tiles\r\n"), Settings { menu: View::Tiles, theme: Theme::Light });
+    assert_eq!(Settings::read(b"theme=DARK\nmenu=x\ntheme=sepia"), Settings { menu: View::List, theme: Theme::Dark });
     for (text, menu) in [("", View::List), ("menu=", View::List), ("menu=grid\n", View::List), ("other=1\r\n Menu = ICONS \r\n", View::Icons),
         ("\0\u{1}=\nmenu=tiles", View::Tiles), ("menu", View::List)] {
         assert_eq!(Settings::read(text.as_bytes()).menu, menu, "{text:?}");

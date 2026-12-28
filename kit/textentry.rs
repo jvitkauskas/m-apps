@@ -7,7 +7,7 @@
 //!
 //! Adapted from fm1-radio's password page (app/app.c: pw_char, pw_layer, pw_key, ui_piano), drawn with the kit's
 //! canvas, and with symbols a file name may have.
-use crate::canvas::{BLUE, Canvas, Face, INK, LINE, N, WHITE, text_w};
+use crate::canvas::{BLUE, Canvas, Face, INK, LINE, N, PAPER, WHITE, dark, text_w};
 use crate::{Global, keys, panel};
 
 pub const LOWER: u32 = 0;
@@ -132,9 +132,9 @@ pub fn draw_piano<const H: usize>(canvas: &mut Canvas<H>, y: i32, layer: u32, he
         let lit = held >> k & 1 != 0;
         let (t, n) = label(k, b'<');
         let t = &t[..n];
-        canvas.shape(x, y, kw - 1, wh, 2, if lit { BLUE } else { WHITE }, 16, 1);
+        canvas.shape(x, y, kw - 1, wh, 2, if lit { BLUE } else { PAPER }, 16, 1);
         canvas.shape(x, y, kw - 1, wh, 2, LINE, 6, 1);
-        canvas.shape(x + 1, y, kw - 3, wh - 1, 2, if lit { BLUE } else { WHITE }, 16, 1);
+        canvas.shape(x + 1, y, kw - 3, wh - 1, 2, if lit { BLUE } else { PAPER }, 16, 1);
         canvas.text(x + (kw - 1 - text_w(Face::Small, t, 8)) / 2, y + wh - 17, Face::Small, t, if lit { WHITE } else { INK }, 8);
         wi += 1;
     }
@@ -148,7 +148,7 @@ pub fn draw_piano<const H: usize>(canvas: &mut Canvas<H>, y: i32, layer: u32, he
         let lit = held >> k & 1 != 0;
         let (t, n) = label(k, 0);
         let t = &t[..n];
-        canvas.shape(x, y, 12, bh, 2, if lit { BLUE } else { INK }, 16, 1);
+        canvas.shape(x, y, 12, bh, 2, if lit { BLUE } else if dark() { 0 } else { INK }, 16, 1);
         canvas.text(x + (12 - text_w(Face::Small, t, 8)) / 2, y + 5, Face::Small, t, WHITE, 8);
     }
 }

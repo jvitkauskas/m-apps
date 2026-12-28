@@ -3,7 +3,7 @@
 //! strip at a time.
 use crate::store::Kind;
 use crate::text::{BOLD, CODE, HEIGHT, MOST_ROWS, Row, Style};
-use kit::canvas::{self, BAR_Y, BLUE, Canvas, DIM, FAINT, Face, GREEN, Hooks, INK, LINE, N, ORANGE, RED, WHITE, rgb, text_w};
+use kit::canvas::{self, BAR_Y, BLUE, Canvas, DIM, FAINT, Face, GREEN, Hooks, INK, LINE, N, ORANGE, PAPER, RED, TRACK, WHITE, rgb, text_w};
 use kit::textentry;
 
 const NI: i32 = N as i32;
@@ -12,7 +12,6 @@ const PURPLE: u16 = rgb(120, 96, 210);
 const FOLDER: u16 = rgb(84, 150, 232);
 const SONG: u16 = rgb(232, 90, 84);
 const GREY: u16 = rgb(170, 180, 194);
-const TRACK: u16 = rgb(222, 230, 240);
 
 pub const LIST_ROWS: usize = 5;
 pub const PEAKS: usize = 64;
@@ -297,7 +296,7 @@ fn button<const H: usize>(c: &mut Canvas<H>, m: &Model, i: usize) {
     let fill = if s == "Delete" { RED } else { BLUE };
     c.shape(x, y, w, 24, 12, if on { fill } else { LINE }, if on { 16 } else { 8 }, 1);
     if !on {
-        c.shape(x + 1, y + 1, w - 2, 22, 11, WHITE, 16, 1);
+        c.shape(x + 1, y + 1, w - 2, 22, 11, PAPER, 16, 1);
     }
     if on && m.percent != 0 {
         c.shape(x, y, w * m.percent.min(100) as i32 / 100, 24, 12, WHITE, 7, 1);
@@ -334,14 +333,14 @@ fn file<const H: usize>(c: &mut Canvas<H>, m: &Model) {
 }
 
 fn reader<const H: usize>(c: &mut Canvas<H>, m: &Model) {
-    c.fill(0, 0, NI, BAR_Y, WHITE);
+    c.fill(0, 0, NI, BAR_Y, if canvas::dark() { 0 } else { WHITE });
     let mut y = 8;
     for row in &m.text[..m.lines] {
         let (mut x, h, face) = (12 + row.style.indent(), row.style.height(), row.style.face());
         match row.style {
             Style::Bullet => c.shape(15, y + 5, 5, 5, 2, BLUE, 16, 1),
             Style::Quote => c.fill(13, y, 3, h, LINE),
-            Style::Code => c.fill(10, y - 1, 212, h + 1, rgb(236, 241, 247)),
+            Style::Code => c.fill(10, y - 1, 212, h + 1, if canvas::dark() { rgb(32, 38, 48) } else { rgb(236, 241, 247) }),
             Style::Rule => c.fill(12, y + h / 2 - 1, 206, 1, LINE),
             _ => {}
         }

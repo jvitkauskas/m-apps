@@ -2,7 +2,7 @@
 //! What slots shows, in the launcher's look, drawn on the canvas only, so they also draw on a computer
 //! (tests/slots_screens_host.rs).
 use crate::slotfile::{Slot, Slots};
-use kit::canvas::{self, BAR_Y, BLUE, Canvas, DIM, FAINT, Face, GREEN, INK, LINE, N, ORANGE, RED, WHITE, rgb, text_w};
+use kit::canvas::{self, BAR_Y, BLUE, Canvas, DIM, FAINT, Face, GREEN, INK, LINE, N, ORANGE, PAPER, RED, TRACK, WHITE, rgb, text_w};
 use kit::fat::until_zero;
 use kit::textentry;
 
@@ -321,10 +321,10 @@ fn draw_action(canvas: &mut Canvas, action: Action, package: bool, i: usize, on:
     let (y, w) = (114 + i as i32 * 28, N_I - 24);
     let fill = if action == Action::Delete { RED } else { BLUE };
     canvas.clear(10, y - 2, w + 4, 28);
-    canvas.shape(12, y, w, 24, 12, if on { fill } else { WHITE }, 16, 1);
+    canvas.shape(12, y, w, 24, 12, if on { fill } else { PAPER }, 16, 1);
     if !on {
         canvas.shape(12, y, w, 24, 12, LINE, 8, 1);
-        canvas.shape(13, y + 1, w - 2, 22, 11, WHITE, 16, 1);
+        canvas.shape(13, y + 1, w - 2, 22, 11, PAPER, 16, 1);
     }
     if on && held_percent != 0 {
         let lit = w * held_percent.min(100) as i32 / 100;
@@ -452,15 +452,15 @@ pub fn screen_work(canvas: &mut Canvas, title: &[u8], line: &[u8], warn: bool) {
     canvas.card(WORK_X, WORK_Y, WORK_W, 84, 14, false);
     canvas.text(WORK_X + 16, WORK_Y + 12, Face::Big, title, INK, 8);
     canvas.text(WORK_X + 16, WORK_Y + 33, Face::Small, line, if warn { ORANGE } else { DIM }, 8);
-    canvas.shape(BAR_X, BAR_TOP, BAR_W, 8, 4, rgb(222, 230, 240), 16, 1);
+    canvas.shape(BAR_X, BAR_TOP, BAR_W, 8, 4, TRACK, 16, 1);
     canvas.mark(0, 0, N_I, BAR_Y);
     canvas.bar(if warn { b"Don't switch off" } else { b"" }, if warn { ORANGE } else { DIM }, b"");
 }
 
 pub fn screen_work_progress(canvas: &mut Canvas, done: u32, total: u32) {
     let w = if total != 0 { (BAR_W as u32 * done.min(total) / total) as i32 } else { 0 };
-    canvas.fill(BAR_X - 2, BAR_TOP - 2, BAR_W + 4, 12, WHITE);
-    canvas.shape(BAR_X, BAR_TOP, BAR_W, 8, 4, rgb(222, 230, 240), 16, 1);
+    canvas.fill(BAR_X - 2, BAR_TOP - 2, BAR_W + 4, 12, PAPER);
+    canvas.shape(BAR_X, BAR_TOP, BAR_W, 8, 4, TRACK, 16, 1);
     if w >= 8 {
         canvas.shape(BAR_X, BAR_TOP, w, 8, 4, BLUE, 16, 1);
     }

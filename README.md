@@ -135,7 +135,7 @@ fn main(lsb_mhz: u32) -> i32 {
 - An app needing a larger stack sets `<name>_STACK := 0x8000` in its `app.mk`. The default is 16 KiB.
 - The card driver is `kit/card.rs`, and `kit/fat.rs` reads and writes FAT32 on it, for a unit with a card mod.
 - `META.TXT` beside the app's source is what the card's launcher shows for it (see `picker` below), and `ICON.QOI` its icon, if it has one, made from `icon.png` with `tools/icon.py`. `make card` puts them in the app's folder.
-- Started by the launcher, `kit::app::folder()` is the app's folder on the card, for its own files: mount the card, then `volume.find(app::folder(), b"SONGS   DAT")`. Otherwise it's 0. The kit puts a small header at offset 4 of every app, after the entry's jump, for this: a second way in that the launcher calls with the folder (`kit::app::AppLaunch`).
+- Started by the launcher, `kit::app::folder()` is the app's folder on the card, for its own files: mount the card, then `volume.find(app::folder(), b"SONGS   DAT")`. Otherwise it's 0. The kit puts a small header at offset 4 of every app, after the entry's jump, for this: a second way in that the launcher calls with the folder and the theme (`kit::app::AppLaunch`). An app that draws with `kit::canvas` gets Dark from the kit, if it uses the canvas's names for its colors: `PAPER` for what a card is made of, and `WHITE` only for what stays white.
 
 ## Apps
 
@@ -244,7 +244,7 @@ It's a test for now, not on the card.
 
 ### settings
 
-How the launcher shows the apps: PLAY (SEQ PLAY on the SMK-37) changes Menu between List, Icons and Tiles, and HOME (SEQ REC) leaves. It's kept in `/MBOOT/SETTINGS.TXT`, a line of `menu=list`, `menu=icons` or `menu=tiles`, which can be changed on a computer too. Without the file it's List. The launcher reads it whenever it reads the card (`kit/settings.rs`).
+How the launcher shows the apps. SELECT or OCT-/+ (`<` and `>` on the SMK-37) marks a setting, PLAY (SEQ PLAY) changes it, and HOME (SEQ REC) leaves. Menu is List, Icons or Tiles. Theme is Light or Dark, which has a black background, for the launcher and the apps it starts; MP3 Player keeps its own look. They're kept in `/MBOOT/SETTINGS.TXT`, as `menu=list`, `menu=icons` or `menu=tiles`, and `theme=light` or `theme=dark`, which can be changed on a computer too. Without the file it's List and Light. The launcher reads it whenever it reads the card (`kit/settings.rs`).
 
 ### slots
 

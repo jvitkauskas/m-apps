@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Settings: how the card's launcher shows the apps, kept in /MBOOT/SETTINGS.TXT (kit/settings.rs). PLAY changes it, and
-//! it's saved at once. HOME leaves, and the launcher reads it when it's back.
+//! Settings: how the card's launcher shows the apps, and its colours and theirs, kept in /MBOOT/SETTINGS.TXT
+//! (kit/settings.rs). SELECT or OCT-/+ marks one, and PLAY changes it, which is saved at once. HOME leaves, and the
+//! launcher reads them when it's back.
 #![no_std]
 mod look;
 mod store;
@@ -9,7 +10,7 @@ use kit::board::{board_init, board_restore};
 use kit::canvas::{self, Plain};
 use kit::fat::files::Files;
 use kit::platform::hal_delay_us;
-use kit::settings::Settings;
+use kit::settings::{Settings, Theme};
 use kit::{Global, app, card, display, log, panel};
 
 static FILES: Global<Files> = Global::new(Files::new());
@@ -38,9 +39,15 @@ fn main(lsb_mhz: u32) -> i32 {
 
     panel::start(board == 2);
     panel::pressed(); // (what opened this)
-    panel::lights(0, panel::back() | if mounted { panel::PLAY } else { 0 });
-    look::draw(canvas, &settings, board, error);
-    canvas.send_all(&mut Plain);
+    let (prev, next) = panel::prev_next();
+    panel::lights(0, panel::back() | if mounted { panel::PLAY | prev | next } else { 0 });
+    let mut marked = look::MENU;
+    let mut show = |settings: &Settings, marked: u32, error: Option<&str>| {
+        canvas::set_dark(settings.theme == Theme::Dark);
+        look::draw(canvas, settings, marked, board, error);
+        canvas.send_all(&mut Plain);
+    };
+    show(&settings, marked, error);
     loop {
         app::feed();
         hal_delay_us(5_000);
@@ -48,19 +55,34 @@ fn main(lsb_mhz: u32) -> i32 {
         if pressed & panel::back() != 0 {
             break;
         }
-        if pressed & panel::PLAY == 0 || !mounted {
+        if !mounted {
             continue;
         }
-        settings.menu = settings.menu.next();
-        card::open(lsb_mhz);
-        let saved = store::write(files, &settings);
-        card::close();
-        if saved.is_err() {
-            log!("the settings couldn't be written");
+        let to = if pressed & prev != 0 {
+            (marked + look::ROWS - 1) % look::ROWS
+        } else if pressed & next != 0 {
+            (marked + 1) % look::ROWS
+        } else {
+            panel::scrolled(marked, look::ROWS - 1)
+        };
+        if to != marked {
+            marked = to;
+        } else if pressed & panel::PLAY != 0 {
+            match marked {
+                look::MENU => settings.menu = settings.menu.next(),
+                _ => settings.theme = settings.theme.next(),
+            }
+            card::open(lsb_mhz);
+            let saved = store::write(files, &settings);
+            card::close();
+            if saved.is_err() {
+                log!("the settings couldn't be written");
+            }
+            error = saved.is_err().then_some("Couldn't save it");
+        } else {
+            continue;
         }
-        error = saved.is_err().then_some("Couldn't save it");
-        look::draw(canvas, &settings, board, error);
-        canvas.send_all(&mut Plain);
+        show(&settings, marked, error);
     }
     panel::stop();
     if sectors != 0 {

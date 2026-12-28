@@ -8,9 +8,11 @@
 mod art;
 
 use art::*;
-use kit::canvas::{BLUE, Canvas, DIM, Face, Hooks, INK, LINE, N, ORANGE, RED, WHITE, rgb, text_w};
+use kit::canvas::{BLUE, Canvas, DIM, Face, Hooks, INK, LINE, N, ORANGE, PAPER, RED, TRACK, dark, rgb, text_w, tone};
 
-const SCREEN: u16 = rgb(236, 243, 251);
+fn screen() -> u16 {
+    if dark() { rgb(16, 22, 32) } else { rgb(236, 243, 251) }
+}
 
 // Where things go.
 const CARD_X: i32 = 16;
@@ -161,10 +163,10 @@ fn draw_bar(c: &mut Canvas, screen_phase: u32, flow: i32) {
     let bx = LAPTOP_X + LAPTOP_SCREEN_X + LAPTOP_SCREEN_W / 2 - 20;
     let by = LAPTOP_Y + LAPTOP_SCREEN_Y + LAPTOP_SCREEN_H / 2 + 12;
     for y in by - 1..by + 5 {
-        c.fb[y as usize][(bx - 1) as usize..(bx + 41) as usize].fill(SCREEN);
+        c.fb[y as usize][(bx - 1) as usize..(bx + 41) as usize].fill(screen());
     }
     if flow != 0 {
-        c.shape(bx, by, 40, 4, 2, rgb(214, 224, 236), 16, 1);
+        c.shape(bx, by, 40, 4, 2, TRACK, 16, 1);
         c.shape(bx + (screen_phase % 5) as i32 * 7, by, 12, 4, 2, if flow > 0 { BLUE } else { ORANGE }, 16, 1);
     }
     c.mark(bx - 1, by - 1, 42, 6);
@@ -174,7 +176,7 @@ fn draw_bar(c: &mut Canvas, screen_phase: u32, flow: i32) {
 fn draw_screen(c: &mut Canvas, state: State) {
     let (sx, sy) = (LAPTOP_X + LAPTOP_SCREEN_X, LAPTOP_Y + LAPTOP_SCREEN_Y);
     let (cx, cy) = (sx + LAPTOP_SCREEN_W / 2, sy + LAPTOP_SCREEN_H / 2);
-    c.shape(sx, sy, LAPTOP_SCREEN_W, LAPTOP_SCREEN_H, 2, SCREEN, 16, 1);
+    c.shape(sx, sy, LAPTOP_SCREEN_W, LAPTOP_SCREEN_H, 2, screen(), 16, 1);
     match state {
         State::Starting | State::Waiting => c.sprite(
             cx - FOLDER_DIM_W / 2,
@@ -206,12 +208,12 @@ fn state_title(state: State, flow: i32) -> &'static [u8] {
     }
 }
 
-/// The panel's words: what's happening, the speed, and a line about it. White goes under them, so the panel's edge
+/// The panel's words: what's happening, the speed, and a line about it. The panel's colour goes under them, so the panel's edge
 /// and shadow are drawn only when it's new.
 fn draw_words(c: &mut Canvas, m: &Model, flow: i32) {
     let (x, y) = (PANEL_X, PANEL_Y);
     for py in y + 6..y + PANEL_H - 6 {
-        c.fb[py as usize][(x + 10) as usize..(x + PANEL_W - 10) as usize].fill(WHITE);
+        c.fb[py as usize][(x + 10) as usize..(x + PANEL_W - 10) as usize].fill(tone(PAPER));
     }
     c.text(x + 14, y + 9, Face::Big, state_title(m.state, flow), if m.state == State::NoCard { RED } else { INK }, 8);
     let mut line = Line::new();

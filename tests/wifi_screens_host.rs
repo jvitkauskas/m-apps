@@ -38,6 +38,8 @@ fn save(c: &mut Canvas, dir: &str, name: &str, saved: &mut u32) {
 }
 
 fn main() {
+    // DARK=1 draws it all in Dark.
+    kit::canvas::set_dark(std::env::var_os("DARK").is_some());
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 2 {
         std::process::exit(2);

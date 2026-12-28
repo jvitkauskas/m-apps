@@ -40,17 +40,21 @@ pub const HEADER_FORMAT: u8 = 1;
 pub struct AppLaunch {
     pub magic: [u8; 4], // LNCH
     pub format: u8,
-    pub reserved: [u8; 3],
+    /// How the screen should look: THEME_LIGHT, which is what a launcher that doesn't know of it leaves, or THEME_DARK.
+    pub theme: u8,
+    pub reserved: [u8; 2],
     /// The folder's first cluster.
     pub folder: u32,
     /// Its 8.3 name, padded with spaces.
     pub folder_name: [u8; 8],
 }
 pub const LAUNCH_FORMAT: u8 = 1;
+pub const THEME_LIGHT: u8 = 0;
+pub const THEME_DARK: u8 = 1;
 
 impl AppLaunch {
     pub const fn empty() -> AppLaunch {
-        AppLaunch { magic: [0; 4], format: 0, reserved: [0; 3], folder: 0, folder_name: [0; 8] }
+        AppLaunch { magic: [0; 4], format: 0, theme: THEME_LIGHT, reserved: [0; 2], folder: 0, folder_name: [0; 8] }
     }
 }
 
@@ -276,6 +280,7 @@ pub extern "C" fn app_start(mut argument: u32) -> i32 {
         let l = unsafe { given.read_volatile() };
         if &l.magic == b"LNCH" && l.format == LAUNCH_FORMAT {
             unsafe { *LAUNCH.get() = l };
+            crate::canvas::set_dark(l.theme == THEME_DARK);
         }
     }
     if from_rom {

@@ -8,6 +8,7 @@
 //!
 //! The shapes, the background and the text are drawn as apps/picker's scene draws them.
 use crate::font::{FONT_B, FONT_XS, Font};
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use crate::{Global, display};
 
 pub const N: usize = 240;
@@ -16,7 +17,7 @@ pub const fn rgb(r: u32, g: u32, b: u32) -> u16 {
     ((r & 0xf8) << 8 | (g & 0xfc) << 3 | b >> 3) as u16
 }
 
-// The launcher's colours.
+// The launcher's colours. In Dark, what draws has tone() change them, so an app has only one set of names.
 pub const INK: u16 = rgb(40, 52, 66);
 pub const DIM: u16 = rgb(108, 120, 134);
 pub const FAINT: u16 = rgb(150, 160, 172);
@@ -27,8 +28,43 @@ pub const ORANGE: u16 = rgb(236, 132, 40);
 pub const RED: u16 = rgb(214, 72, 64);
 pub const GREEN: u16 = rgb(52, 176, 104);
 pub const WHITE: u16 = 0xffff;
+/// What a card is made of, and what's drawn on it to cover something: white, but not in Dark. WHITE always is.
+pub const PAPER: u16 = 0xffdf;
+/// The groove of a progress or scroll bar.
+pub const TRACK: u16 = rgb(222, 230, 240);
 pub const SHADOW: u16 = rgb(150, 166, 186);
 pub const BAR_Y: i32 = 200;
+
+static DARK: AtomicBool = AtomicBool::new(false);
+
+/// Dark or Light. The launcher says which when it starts an app (kit/app.rs's AppLaunch), before its main.
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, Relaxed);
+}
+
+pub fn dark() -> bool {
+    DARK.load(Relaxed)
+}
+
+/// A colour as the theme has it: one of the names above, or any other, which stays as it is.
+pub fn tone(c: u16) -> u16 {
+    if !dark() {
+        return if c == PAPER { WHITE } else { c };
+    }
+    match c {
+        INK => rgb(230, 236, 244),
+        DIM => rgb(164, 176, 192),
+        FAINT => rgb(122, 134, 148),
+        LINE => rgb(54, 64, 80),
+        BLUE => rgb(76, 154, 240),
+        WORDMARK => rgb(84, 158, 232),
+        RED => rgb(240, 96, 88),
+        PAPER => rgb(24, 28, 36),
+        TRACK => rgb(48, 56, 68),
+        SHADOW => 0,
+        _ => c,
+    }
+}
 
 /// The two faces.
 #[derive(Clone, Copy, PartialEq)]
@@ -115,8 +151,12 @@ const _: () = {
     }
 };
 
-/// Near white at the top, a cool pale blue-grey at the bottom, dithered: the background's colour at a pixel.
+/// Near white at the top, a cool pale blue-grey at the bottom, dithered: the background's colour at a pixel. Black in
+/// Dark.
 pub fn back(x: i32, y: i32) -> u16 {
+    if dark() {
+        return 0;
+    }
     let d = u32::from(BAYER[((y & 3) * 4 + (x & 3)) as usize]);
     let y = y as u32;
     let r = (246 - per_row(y * 22) + d / 2).min(255);
@@ -248,7 +288,7 @@ impl<const H: usize> Canvas<H> {
         self.dirty_count += 1;
     }
 
-    /// c at alpha a (out of 16) over what's there.
+    /// c at alpha a (out of 16) over what's there: that very colour, in any theme.
     #[inline]
     pub fn blend(&mut self, x: i32, y: i32, c: u16, a: u32) {
         let (x0, y0, x1, y1) = self.bounds();
@@ -273,6 +313,7 @@ impl<const H: usize> Canvas<H> {
 
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, c: u16) {
+        let c = tone(c);
         let (x0, y0, x1, y1) = self.bounds();
         for py in y.max(y0)..(y + h).min(y1) {
             let (from, to) = (x.max(x0), (x + w).min(x1));
@@ -286,7 +327,7 @@ impl<const H: usize> Canvas<H> {
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     #[allow(clippy::too_many_arguments)]
     pub fn shape(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16, a: u32, soft: i32) {
-        let m = soft / 2 + 1;
+        let (c, m) = (tone(c), soft / 2 + 1);
         let (x0, y0, x1, y1) = self.bounds();
         let (left, right) = ((x - m).max(x0), (x + w + m).min(x1));
         // Between the corners a row is all one alpha, if the corners are bigger than the edge is soft: only the rows'
@@ -315,14 +356,15 @@ impl<const H: usize> Canvas<H> {
         }
     }
 
-    /// A white card with the launcher's soft shadow, and a blue ring round it if marked.
+    /// A white card with the launcher's soft shadow, and a blue ring round it if marked. In Dark it has an edge.
     pub fn card(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, marked: bool) {
         self.shape(x, y + 2, w, h, r, SHADOW, 5, 6);
-        self.shape(x, y, w, h, r, WHITE, 16, 1);
-        if marked {
-            // A ring: the blue, then white inside it again.
-            self.shape(x, y, w, h, r, BLUE, 16, 1);
-            self.shape(x + 2, y + 2, w - 4, h - 4, (r - 2).max(0), WHITE, 16, 1);
+        self.shape(x, y, w, h, r, PAPER, 16, 1);
+        if marked || dark() {
+            // A ring: its colour, then the card inside it again.
+            let (ring, i) = if marked { (BLUE, 2) } else { (LINE, 1) };
+            self.shape(x, y, w, h, r, ring, 16, 1);
+            self.shape(x + i, y + i, w - 2 * i, h - 2 * i, (r - i).max(0), PAPER, 16, 1);
         }
     }
 
@@ -342,6 +384,7 @@ impl<const H: usize> Canvas<H> {
     /// The same, in a face of the app's own.
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     pub fn text_in(&mut self, f: &Font, x: i32, y: i32, s: &[u8], c: u16, scale: i32) -> i32 {
+        let c = tone(c);
         let (x0, y0, x1, y1) = self.bounds();
         let mut pen = x * 8;
         for &ch in s {
@@ -396,9 +439,11 @@ impl<const H: usize> Canvas<H> {
         let n = N as i32;
         self.clear(0, BAR_Y, n, n - BAR_Y);
         let (x0, y0, x1, y1) = self.bounds();
-        for y in BAR_Y.max(y0)..y1 {
-            for x in x0..x1 {
-                self.blend(x, y, WHITE, 9);
+        if !dark() {
+            for y in BAR_Y.max(y0)..y1 {
+                for x in x0..x1 {
+                    self.blend(x, y, WHITE, 9);
+                }
             }
         }
         self.fill(0, BAR_Y, n, 1, LINE);

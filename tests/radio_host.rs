@@ -932,6 +932,8 @@ fn records(a: &mut App) {
 }
 
 fn main() {
+    // DARK=1 draws it all in Dark.
+    kit::canvas::set_dark(std::env::var_os("DARK").is_some());
     let a: Vec<String> = std::env::args().skip(1).collect();
     match a.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["play", url, seconds, ref out @ ..] => match play(url, seconds.parse().unwrap(), out.first().copied()) {

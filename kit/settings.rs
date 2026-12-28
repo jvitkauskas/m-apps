@@ -40,13 +40,33 @@ impl View {
     }
 }
 
+/// The launcher's colours, and those of the apps it starts.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Theme {
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 2] = [Theme::Light, Theme::Dark];
+
+    pub fn name(self) -> &'static str {
+        if self == Theme::Dark { "Dark" } else { "Light" }
+    }
+
+    pub fn next(self) -> Theme {
+        if self == Theme::Dark { Theme::Light } else { Theme::Dark }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     pub menu: View,
+    pub theme: Theme,
 }
 
 impl Settings {
-    pub const DEFAULT: Settings = Settings { menu: View::List };
+    pub const DEFAULT: Settings = Settings { menu: View::List, theme: Theme::Light };
 
     pub fn read(text: &[u8]) -> Settings {
         let mut s = Settings::DEFAULT;
@@ -58,6 +78,11 @@ impl Settings {
             {
                 s.menu = view;
             }
+            if name.eq_ignore_ascii_case(b"theme")
+                && let Some(theme) = Theme::ALL.into_iter().find(|t| value.eq_ignore_ascii_case(t.name().as_bytes()))
+            {
+                s.theme = theme;
+            }
         }
         s
     }
@@ -65,7 +90,7 @@ impl Settings {
     /// The file's text into `out`: how long it is.
     pub fn write(&self, out: &mut [u8; 64]) -> usize {
         let mut n = 0;
-        for part in ["menu=", self.menu.name(), "\r\n"] {
+        for part in ["menu=", self.menu.name(), "\r\ntheme=", self.theme.name(), "\r\n"] {
             out[n..n + part.len()].copy_from_slice(part.as_bytes());
             n += part.len();
         }

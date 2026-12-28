@@ -11,13 +11,12 @@ mod art;
 
 use crate::network;
 use crate::wifilist::until_zero;
-use kit::canvas::{BLUE, Canvas, DIM, Face, Hooks, INK, LINE, N, ORANGE, RED, fit, rgb, text_w};
+use kit::canvas::{BLUE, Canvas, DIM, Face, Hooks, INK, LINE, N, ORANGE, RED, TRACK, dark, fit, rgb, text_w, tone};
 
 /// The strip's rows: its 15 KB are outside the app's slot.
 pub const ROWS: usize = 32;
 pub type Strip = Canvas<ROWS>;
 
-const TRACK: u16 = rgb(214, 224, 236);
 const W: i32 = N as i32;
 
 // Where things go.
@@ -46,6 +45,9 @@ const STEP_MS: u32 = 150;
 /// Less than this in KB/s isn't shown as copying: a computer asks now and then whether the drive is still there.
 const QUIET_KBS: u32 = 2;
 
+/// The laptop's screen, in its picture. It's dark in Dark.
+const SCREEN: u16 = rgb(236, 243, 251);
+
 /// A picture as runs of one colour, a row at a time: `runs` is (length, colour) pairs, `rows` where each row's start.
 pub struct Runs {
     w: i32,
@@ -60,10 +62,14 @@ impl Runs {
     /// In its own colours, or all in one.
     #[cfg_attr(target_arch = "pi32v2", optimize(speed))]
     fn draw<const H: usize>(&self, c: &mut Canvas<H>, x: i32, y: i32, tint: Option<u16>) {
+        let tint = tint.map(tone);
         for (r, ends) in self.rows.windows(2).enumerate() {
             let mut px = x;
             for run in self.runs[2 * usize::from(ends[0])..2 * usize::from(ends[1])].chunks_exact(2) {
-                let (colour, alpha) = self.colours[usize::from(run[1])];
+                let (mut colour, alpha) = self.colours[usize::from(run[1])];
+                if colour == SCREEN && dark() {
+                    colour = rgb(16, 22, 32);
+                }
                 let n = i32::from(run[0]);
                 if alpha != 0 {
                     for i in px..px + n {

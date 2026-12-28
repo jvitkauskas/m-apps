@@ -532,6 +532,8 @@ fn put(to: &mut Picture, p: Piece<'_>) {
 
 /// A firmware's colours are taken on, and what isn't nine of them is left.
 fn themes(m: &Model) {
+    // A firmware's turn Dark off, which the rest of the pictures are in.
+    let dark = kit::canvas::dark();
     let first = |look: &[u8]| {
         let (mut strip, mut l) = (Box::new(Strip::new()), Look::new());
         l.dress(look);
@@ -543,12 +545,14 @@ fn themes(m: &Model) {
     for bad in [&b""[..], b"118d", b"118d 19f0 2ab3 3335 5c79 ae1d f7bf fb6b", b"118d 19f0 2ab3 3335 5c79 ae1d f7bf fb6b fe4a 1", b"118d 19f0 2ab3 3335 5c79 ae1d f7bf fb6b zzzz"] {
         assert_eq!(first(bad), first(b""));
     }
+    kit::canvas::set_dark(dark);
 }
 
 fn screens(dir: &str) {
     let (mut strip, mut look) = (Box::new(Strip::new()), Look::new());
     // SAMPLER_LOOK: colours for the pictures, as a firmware gives them.
     let theme = std::env::var("SAMPLER_LOOK").unwrap_or_default();
+    look.themed();
     look.dress(theme.as_bytes());
     let mut screen: Picture = vec![[0; 2]; N * N];
     let mut show = |m: &Model, name: &str| {
@@ -557,6 +561,7 @@ fn screens(dir: &str) {
         let full = unsafe { kit::canvas::claim() };
         let mut whole = vec![[0u8; 2]; N * N];
         let mut again = Look::new();
+        again.themed();
         again.dress(theme.as_bytes());
         again.pieces(full, m, &mut |p| put(&mut whole, p));
         if let Some(i) = (0..N * N).find(|&i| whole[i] != screen[i]) {
@@ -700,6 +705,8 @@ fn screens(dir: &str) {
 }
 
 fn main() {
+    // DARK=1 draws it all in Dark.
+    kit::canvas::set_dark(std::env::var_os("DARK").is_some());
     let args: Vec<String> = std::env::args().collect();
     let args: Vec<&str> = args[1..].iter().map(String::as_str).collect();
     match args[..] {

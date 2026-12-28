@@ -3,7 +3,7 @@
 //! (tests/wifi_screens_host.rs).
 use crate::network::{Ap, Joined, OPEN, OTHER, STEPS};
 use crate::wifilist::List;
-use kit::canvas::{BAR_Y, BLUE, Canvas, DIM, FAINT, Face, GREEN, INK, LINE, N as CANVAS_N, ORANGE, RED, WHITE, fit, rgb, text_w};
+use kit::canvas::{BAR_Y, BLUE, Canvas, DIM, FAINT, Face, GREEN, INK, LINE, N as CANVAS_N, ORANGE, PAPER, RED, TRACK, WHITE, fit, rgb, text_w};
 use kit::textentry;
 
 const N: i32 = CANVAS_N as i32;
@@ -241,10 +241,10 @@ fn draw_action(c: &mut Canvas, action: u8, i: usize, on: bool, held_percent: u32
     let (y, w) = (ACTION_Y + i as i32 * ACTION_STEP, N - 24);
     let fill = if action == ACTION_DELETE { RED } else { BLUE };
     c.clear(10, y - 2, w + 4, ACTION_STEP);
-    c.shape(12, y, w, 22, 11, if on { fill } else { WHITE }, 16, 1);
+    c.shape(12, y, w, 22, 11, if on { fill } else { PAPER }, 16, 1);
     if !on {
         c.shape(12, y, w, 22, 11, LINE, 8, 1);
-        c.shape(13, y + 1, w - 2, 20, 10, WHITE, 16, 1);
+        c.shape(13, y + 1, w - 2, 20, 10, PAPER, 16, 1);
     }
     if on && held_percent != 0 {
         let lit = w * held_percent.min(100) as i32 / 100;
@@ -314,8 +314,8 @@ pub fn scanning(c: &mut Canvas, done: u32, total: u32) {
         c.bar(b"", DIM, b"");
     }
     let w = if total != 0 { (PROGRESS_W as u32 * done.min(total) / total) as i32 } else { 0 };
-    c.fill(PROGRESS_X - 2, PROGRESS_Y - 2, PROGRESS_W + 4, 12, WHITE);
-    c.shape(PROGRESS_X, PROGRESS_Y, PROGRESS_W, 8, 4, rgb(222, 230, 240), 16, 1);
+    c.fill(PROGRESS_X - 2, PROGRESS_Y - 2, PROGRESS_W + 4, 12, PAPER);
+    c.shape(PROGRESS_X, PROGRESS_Y, PROGRESS_W, 8, 4, TRACK, 16, 1);
     if w >= 8 {
         c.shape(PROGRESS_X, PROGRESS_Y, w, 8, 4, BLUE, 16, 1);
     }
