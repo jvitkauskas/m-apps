@@ -6,7 +6,7 @@ use crate::sound::{RING, Sound};
 use crate::store::Path;
 use crate::wav::Wave;
 use kit::Aligned;
-use kit::audio::{self, RATE_DEN, RATE_NUM};
+use kit::audio::{HALF_FRAMES, RATE_DEN, RATE_NUM};
 use kit::fat::files::{Fail, Files};
 
 pub const CHUNK: usize = 4096;
@@ -36,6 +36,9 @@ pub struct Player {
     wave: Option<Wave>,
     have: usize,
     offset: u32,
+    /// Where the sound is in the file: an MP3's comes after its tag, which can have a picture in it. Known from its first
+    /// frame on.
+    from: u32,
     end: u32,
     size: u32,
     hz: u32,
@@ -68,6 +71,7 @@ impl Player {
             wave: None,
             have: 0,
             offset: 0,
+            from: 0,
             end: 0,
             size: 0,
             hz: 0,
@@ -80,7 +84,11 @@ impl Player {
         }
     }
 
+    /// Nothing is heard of a sound until there's a whole half of it, or all of it: a few frames and then silence would
+    /// be a click.
     pub fn pump(&mut self) {
+        let filling = self.state == State::On && !self.sound.primed && self.sound.level() < HALF_FRAMES as u32;
+        self.sound.muted = filling || self.state == State::Paused;
         self.sound.pump(self.state == State::On);
     }
 
@@ -95,6 +103,7 @@ impl Player {
         self.size = files.info(path.text())?.size;
         (self.path, self.wave) = (*path, wave);
         (self.have, self.offset, self.end) = wave.map_or((0, 0, self.size), |w| (0, w.at, w.at + w.bytes));
+        self.from = self.offset;
         (self.position, self.last, self.done, self.total, self.kbps, self.hz) = (0, (0, 0), 0, 0, 0, 0);
         self.decoder.clear();
         mp3dec_init(self.decoder);
@@ -103,8 +112,7 @@ impl Player {
             self.total = w.seconds();
         }
         self.sound.clear();
-        (self.sound.muted, self.sound.short_halves) = (false, 0);
-        self.sound.audio = audio::start();
+        self.sound.short_halves = 0;
         self.state = State::On;
         Ok(())
     }
@@ -115,20 +123,17 @@ impl Player {
             State::Paused => State::On,
             State::Off => State::Off,
         };
-        self.sound.muted = self.state == State::Paused;
     }
 
-    /// Silence in both halves first, so that stopping doesn't leave the DAC holding a sample.
+    /// Leaves both halves silent, as the DMA goes on playing them. The sound output runs for as long as the app does:
+    /// starting it clicks, and what's played in about the first second after isn't heard.
     pub fn stop(&mut self) {
-        if self.sound.audio.is_some() {
+        if self.state != State::Off && self.sound.audio.is_some() {
             self.sound.muted = true;
             for _ in 0..2 {
                 while self.sound.audio.as_mut().is_some_and(|a| a.free_half().is_none()) {}
                 self.sound.pump(false);
             }
-        }
-        if let Some(audio) = self.sound.audio.take() {
-            audio.stop();
         }
         self.sound.clear();
         self.state = State::Off;
@@ -141,9 +146,11 @@ impl Player {
 
     /// How much of the file has been heard, out of `of`.
     pub fn played(&self, of: u32) -> u32 {
-        let start = self.wave.map_or(0, |w| w.at);
-        let read = self.offset.saturating_sub(start).saturating_sub(self.have as u32);
-        let mut length = self.end - start;
+        if self.hz == 0 {
+            return 0;
+        }
+        let read = self.offset.saturating_sub(self.from).saturating_sub(self.have as u32);
+        let mut length = self.end.saturating_sub(self.from);
         // The ring's part, for a WAV: a short one is all read before it's heard.
         let waiting = self.wave.map_or(0, |w| {
             let frames = self.sound.level();
@@ -243,6 +250,7 @@ impl Player {
         }
         if self.hz == 0 && info.hz != 0 {
             self.rate(info.hz as u32);
+            self.from = self.offset - self.have as u32 + info.frame_offset as u32;
             let kbps = info.bitrate_kbps as u32;
             let frame = &self.input[info.frame_offset as usize..info.frame_bytes as usize];
             let said = frames_said(frame);

@@ -217,7 +217,7 @@ fn main(lsb_mhz: u32) -> i32 {
         }
     } else {
         let sound = Sound {
-            audio: None,
+            audio: kit::audio::start(),
             ring,
             head: 0,
             tail: 0,
