@@ -311,10 +311,17 @@ impl Sta {
         if key_info & 1 << 3 != 0 {
             // Message 1 from AP: Key ACK=1, MIC=0.
             if key_info & 1 << 7 != 0 && key_info & 1 << 8 == 0 {
+                if self.state == State::Connected && replay <= self.replay_cnt {
+                    // A late copy, joined already.
+                    return -1;
+                }
+                // Generate SNonce and derive PTK. Asked again (the same ANonce: our Message 2 late or lost), the same
+                // SNonce: the AP's Message 3 may answer either Message 2.
+                if self.state != State::WaitM3 || self.anonce[..] != pkt[17..49] {
+                    self.gen_snonce();
+                }
                 self.replay_cnt = replay;
                 self.anonce.copy_from_slice(&pkt[17..49]);
-                // Generate SNonce and derive PTK.
-                self.gen_snonce();
                 self.ptk = derive_ptk(&self.pmk, &self.mac, &self.bssid, &self.snonce, &self.anonce);
                 // Build Message 2.
                 let tx = &mut tx[..121];
@@ -537,6 +544,11 @@ impl Sta {
         }
         // Data frame: check for LLC/SNAP 802.1X EAPOL.
         if frame[0] & 0x0C != 0x08 {
+            return -1;
+        }
+        // From our AP, to us: while joining, the radio hears every station's frames, and another's key messages would
+        // spoil our handshake.
+        if frame[4..10] != self.mac || frame[10..16] != self.bssid {
             return -1;
         }
         // Check QoS Data bit.

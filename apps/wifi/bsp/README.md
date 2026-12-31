@@ -31,6 +31,9 @@ commit "wifi: only what a station uses of the copied stack").
   and `send` hooks. Kept for the store: ARP, the DHCP client, UDP ports, `send_udp()`.
 - **`wifi_sta.rs`:** cut `wifi_sta_set_creds()` and `wifi_sta_get_mac()` (the MAC comes from the flash's unique ID,
   `net.rs`). On a computer its MAC writes go nowhere, as the C's fuzz test had them.
+  Later fixes from fm1-base's `main` (2026-12-31, by hdavid) are in `wifi_sta.rs`, `wifi_ip.rs` and `net.rs`: only our
+  access point's key messages to us are answered, and one asked for again with the same nonce; a late DHCP
+  acknowledgement is taken; and the joined station's filter drops other networks' frames.
 - **`bsp/fm1_ble.rs`:** the radio's bring-up only. Cut: the BLE baseband, its link-column port and interrupts.
 - **`bsp/fm1_ble_rf.rs`:** cut the breadcrumb (a `.noinit` record for felucca's console, written on every start-up
   op) and `fm1_rf_cal_wifi_iq()`.

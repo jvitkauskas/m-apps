@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Joining over a weak signal, on a computer: an access point's side of the WPA2 handshake against apps/wifi's
-//! wifi_sta.rs, with messages lost and sent again, and the answers wifi_ip.rs's DHCP asks for.
+//! wifi_sta.rs, with messages lost and sent again and other stations' heard, and the answers wifi_ip.rs's DHCP asks for.
 #[allow(dead_code)]
 #[path = "../apps/wifi/wifi_crypto.rs"]
 mod wifi_crypto;
@@ -11,7 +11,7 @@ mod wifi_ip;
 #[path = "../apps/wifi/wifi_sta.rs"]
 mod wifi_sta;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU8, Ordering};
 use wifi_ip::{Dhcp, WifiIp};
 use wifi_sta::{Sta, State, derive_ptk};
 
@@ -26,12 +26,25 @@ fn some_bytes(out: &mut [u8]) {
     }
 }
 
+/// Other bytes at each call, as the radio's.
+fn new_bytes(out: &mut [u8]) {
+    static CALLS: AtomicU8 = AtomicU8::new(0);
+    out.fill(CALLS.fetch_add(1, Ordering::Relaxed));
+}
+
 fn keys_written() -> u32 {
     wifi_sta::mac::KEYS_WRITTEN.load(Ordering::Relaxed)
 }
 
 /// An EAPOL-Key frame from the access point, as the radio hears it; signed with the PTK's first 16 bytes if given.
 fn key_message(info: u16, replay: u64, anonce: &[u8; 32], ptk: Option<&[u8; 48]>) -> Vec<u8> {
+    key_message_of(&MAC, &AP, info, replay, anonce, ptk)
+}
+
+/// The same, to a station and from an access point of choice.
+fn key_message_of(
+    to: &[u8; 6], ap: &[u8; 6], info: u16, replay: u64, anonce: &[u8; 32], ptk: Option<&[u8; 48]>,
+) -> Vec<u8> {
     let mut e = vec![0u8; 99];
     e[..4].copy_from_slice(&[2, 3, 0, 95]);
     e[4] = 2;
@@ -44,9 +57,9 @@ fn key_message(info: u16, replay: u64, anonce: &[u8; 32], ptk: Option<&[u8; 48]>
         e[81..97].copy_from_slice(&mic[..16]);
     }
     let mut f = vec![0x08, 0x02, 0, 0];
-    f.extend_from_slice(&MAC);
-    f.extend_from_slice(&AP);
-    f.extend_from_slice(&AP);
+    f.extend_from_slice(to);
+    f.extend_from_slice(ap);
+    f.extend_from_slice(ap);
     f.extend_from_slice(&[0, 0, 0xAA, 0xAA, 3, 0, 0, 0, 0x88, 0x8E]);
     f.extend(e);
     f
@@ -115,6 +128,40 @@ fn handshake() {
     assert!(hear(&mut sta, &key_message(M3, 2, &ANONCE, Some(&other))).is_none() && sta.state == State::Failed);
 }
 
+/// While joining, the radio hears every station's frames, and the access point may ask again before our answer reaches it.
+fn busy_air() {
+    let (other, other_ap) = ([2, 0x66, 0x77, 0x88, 0x99, 0xAA], [0x10, 0x20, 0x30, 0x40, 0x50, 0x61]);
+    let mut sta = Sta::new(MAC, Some(new_bytes));
+    sta.set_pmk(&PMK, b"busy");
+    sta.set_ap(&AP);
+    // Message 1 to another station, or from another access point, isn't ours to answer.
+    for f in [
+        key_message_of(&other, &AP, M1, 1, &[1; 32], None),
+        key_message_of(&MAC, &other_ap, M1, 1, &[1; 32], None),
+    ] {
+        assert!(hear(&mut sta, &f).is_none() && sta.state == State::WaitM1);
+    }
+    let m2 = hear(&mut sta, &key_message(M1, 1, &ANONCE, None)).expect("M2");
+    let ptk = derive_ptk(&PMK, &MAC, &AP, m2[17..49].first_chunk().unwrap(), &ANONCE);
+    // Nor, now, are another station's messages 1 and 3: they don't end our join.
+    for f in [
+        key_message_of(&other, &AP, M1, 5, &[1; 32], None),
+        key_message_of(&other, &AP, M3, 6, &[1; 32], Some(&[9; 48])),
+    ] {
+        assert!(hear(&mut sta, &f).is_none() && sta.state == State::WaitM3 && sta.anonce == ANONCE);
+    }
+    // Asked again, the answer has the same nonce, so message 3 to either answer fits.
+    let again = hear(&mut sta, &key_message(M1, 2, &ANONCE, None)).expect("M2 again");
+    assert!(again[17..49] == m2[17..49] && again[9..17] == 2u64.to_be_bytes());
+    assert!(hear(&mut sta, &key_message(M3, 3, &ANONCE, Some(&ptk))).is_some_and(|m| is_m4(&m, 3, &ptk)));
+    // A late copy of message 1 changes nothing once joined.
+    assert!(hear(&mut sta, &key_message(M1, 2, &ANONCE, None)).is_none());
+    assert!(sta.state == State::Connected && sta.ptk == ptk);
+    // New keys, asked for by the access point later: a new nonce.
+    let new = hear(&mut sta, &key_message(M1, 4, &[2; 32], None)).expect("M2 of a new handshake");
+    assert!(new[17..49] != m2[17..49] && sta.state == State::WaitM3);
+}
+
 /// The broadcast flag of a DHCP message in a frame.
 fn broadcast(f: &[u8]) -> bool {
     let dhcp = &f[24 + 8 + 20 + 8..];
@@ -163,12 +210,30 @@ fn dhcp() {
     let mut len = 0;
     assert!(ip.early_filter(&offer) && ip.rx_frame(&offer, now, &mut tx, &mut len) == 1);
     assert!(!broadcast(&tx[..len as usize]) && ip.dhcp_offered_ip == 0xC0A8_02A3);
-    assert!(ip.early_filter(&ack) && ip.rx_frame(&ack, now, &mut tx, &mut len) == 0);
+    // The acknowledgement later than the 2 s it's waited for: we're asking from the start again, and take it all the
+    // same. Not one for another address than was offered.
+    assert!(ip.poll(now + 2_000_000, &mut tx) != 0 && ip.dhcp_state == Dhcp::Discovering);
+    ip.dhcp_offered_ip += 1;
+    assert!(ip.rx_frame(&ack, now + 2_010_000, &mut tx, &mut len) == 0 && ip.ip == 0);
+    ip.dhcp_offered_ip -= 1;
+    assert!(ip.early_filter(&ack) && ip.rx_frame(&ack, now + 2_020_000, &mut tx, &mut len) == 0);
+    assert!(ip.ip == 0xC0A8_02A3 && ip.dhcp_state == Dhcp::Bound);
+    // Asking anew forgets the last offer.
+    ip.dhcp_start(&mut tx);
+    assert!(ip.dhcp_offered_ip == 0);
+
+    // In time, as most are.
+    let mut ip = WifiIp::new(MAC, AP, Some(some_bytes));
+    ip.dhcp_start(&mut tx);
+    let (offer, ack) = (answer(2, ip.dhcp_xid), answer(5, ip.dhcp_xid));
+    assert!(ip.rx_frame(&ack, 0, &mut tx, &mut len) == 0 && ip.ip == 0, "nothing was offered yet");
+    assert!(ip.rx_frame(&offer, 0, &mut tx, &mut len) == 1 && ip.rx_frame(&ack, 0, &mut tx, &mut len) == 0);
     assert!(ip.ip == 0xC0A8_02A3 && ip.dhcp_state == Dhcp::Bound);
 }
 
 fn main() {
     handshake();
+    busy_air();
     dhcp();
     println!("OK");
 }

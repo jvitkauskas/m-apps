@@ -35,6 +35,10 @@ const DHCP_MS: u32 = 15000;
 const ASK_MS: u32 = 20;
 const RX_MOST: u32 = 1600;
 
+/// The receive filter once joined: the station's, and Ralink's DROP_NOT_MYBSS (bit 3), so that other networks' frames
+/// don't fill the MAC's queue on a busy channel.
+const FILTER_JOINED: u32 = wifi::RX_FILTER_STA | 8;
+
 const RX_BYTES: usize = 4 * ((RX_MOST as usize + 8) / 4 + 1);
 const TX_BYTES: usize = wifi::TX_HDR + 1600;
 type Tx = Buf<TX_BYTES>;
@@ -720,7 +724,7 @@ impl Radio {
         while self.s.now_ms().wrapping_sub(t0) < 300 {
             self.receive(24, &mut on_join_rx);
         }
-        wifi::mac_wr(wifi::RX_FILTER, wifi::RX_FILTER_STA);
+        wifi::mac_wr(wifi::RX_FILTER, FILTER_JOINED);
         at(r, STEP_ADDRESS);
         let s = &mut *self.s;
         s.ip = WifiIp::new(s.mac, found.bssid, Some(rand_bytes));

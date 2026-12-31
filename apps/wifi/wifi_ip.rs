@@ -485,6 +485,7 @@ impl WifiIp {
         };
         self.dhcp_state = Dhcp::Discovering;
         self.dhcp_retries = 0;
+        self.dhcp_offered_ip = 0;
         self.ip = 0;
         self.build_dhcp_msg(1, 0, 0, tx)
     }
@@ -652,8 +653,9 @@ impl WifiIp {
                         *tx_len = self.build_dhcp_msg(3, yiaddr, server_id, tx);
                         return 1;
                     }
-                    if self.dhcp_state == Dhcp::Requesting && msg_type == 5 {
-                        // Ack
+                    // Ack, for the address asked for: also after the 2 s it's waited for, when we're asking from the
+                    // start again (some routers take that long).
+                    if self.dhcp_state != Dhcp::Bound && msg_type == 5 && yiaddr != 0 && yiaddr == self.dhcp_offered_ip {
                         self.ip = yiaddr;
                         self.netmask = if netmask != 0 { netmask } else { 0xFFFF_FF00 };
                         self.gw = gw;
