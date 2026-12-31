@@ -7,6 +7,8 @@
 //! A port of `msc.c` from fm1-usb-stick (mlcmgmt, MIT), kept to its shape: one command runner with the spec's
 //! reset-recovery, the probe, and the read.
 //!
+//! Copyright (c) 2026 Midlife Crisis Management (msc.c, fm1-usb-stick). MIT License; see LICENSES/MIT.txt.
+//!
 //! Wire formats (USB MSC BOT 1.0): CBW 31 bytes `USBC` tag(4) data_len(4) flags(1) lun(1) cb_len(1) cb[16];
 //! CSW 13 bytes `USBS` tag(4) residue(4) status(1); little-endian.
 use crate::fat::{self, Blocks};
@@ -47,10 +49,12 @@ pub struct Device {
     pub ok: u32,
     pub failed: u32,
     pub recovered: u32,
+    /// Data phases that came up short with a good status (each is retried once; a second one fails the command).
+    pub short: u32,
 }
 
 static DRIVE: Global<Device> =
-    Global::new(Device { transport: None, tag: 0, lun: 0, blocks: 0, ok: 0, failed: 0, recovered: 0 });
+    Global::new(Device { transport: None, tag: 0, lun: 0, blocks: 0, ok: 0, failed: 0, recovered: 0, short: 0 });
 
 /// The one drive. Safety: one thread, and each function here takes it once.
 fn drive() -> &'static mut Device {
@@ -99,14 +103,19 @@ impl Device {
                 }
                 return false;
             }
+            let mut got = 0;
             if let Some(d) = data.as_deref_mut()
                 && len > 0
-                && (x.bulk_in)(d).is_none()
             {
-                if recover(self) {
-                    continue;
+                match (x.bulk_in)(d) {
+                    Some(n) => got = n as u32,
+                    None => {
+                        if recover(self) {
+                            continue;
+                        }
+                        return false;
+                    }
                 }
-                return false;
             }
             let mut csw = [0u8; CSW_LEN];
             // A CSW that never arrives, or arrives for another tag: the transfer is over, so reset-recover once.
@@ -119,6 +128,22 @@ impl Device {
             if csw[12] != 0 {
                 self.failed += 1;
                 return false;
+            }
+            // A short data phase, or a residue in the CSW, with a good status: the drive sent less than was asked.
+            // For a read that is a transfer gone wrong (the buffer would keep old bytes past `got`), so it is tried
+            // once more and then fails. INQUIRY may be short by design (older drives send 32 bytes); its tail is zeroed.
+            if got < len || get32(&csw[8..]) != 0 {
+                if cdb[0] == SC_INQUIRY
+                    && let Some(d) = data.as_deref_mut()
+                {
+                    d[got as usize..].fill(0);
+                } else {
+                    self.short += 1;
+                    if recover(self) {
+                        continue;
+                    }
+                    return false;
+                }
             }
             self.ok += 1;
             return true;
@@ -155,7 +180,7 @@ impl Device {
 /// READ CAPACITY. Only 512-byte blocks are taken. Ok: how many blocks it has.
 pub fn probe(transport: &'static Transport, lun: u8) -> Option<u32> {
     let s = drive();
-    *s = Device { transport: Some(transport), tag: 0, lun, blocks: 0, ok: 0, failed: 0, recovered: 0 };
+    *s = Device { transport: Some(transport), tag: 0, lun, blocks: 0, ok: 0, failed: 0, recovered: 0, short: 0 };
     let tur = [SC_TEST_UNIT_READY, 0, 0, 0, 0, 0];
     if !s.run_in(&tur, None) && !s.run_in(&tur, None) {
         return None;

@@ -14,7 +14,7 @@
 //!
 //! A port of felucca-bsp's `chip/usb_host.c` (USB MIDI host by Adrien Tibi, integration by Kerem Kilic, from Melodee;
 //! the mass-storage class after MDJ's patch; register sequences after the AC79 SDK's host code) and `chip/fm1_usb.h`
-//! (Leo Kuroshita), cut to what a drive needs: no hub, no MIDI, no second device, no name strings. The SIE access
+//! (Leo Kuroshita), cut to what a drive needs: one hub level, no MIDI, no second device, no name strings. The SIE access
 //! and the controller's addresses are those of this kit's `usb_audio.rs`.
 use crate::app;
 use crate::hw::{Reg, bit, dma_address, sync_cpu};

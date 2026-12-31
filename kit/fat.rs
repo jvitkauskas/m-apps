@@ -38,9 +38,10 @@ pub const NAME_BYTES: usize = 72;
 const SECTOR: usize = 512;
 
 /// Where a volume's sectors come from: the card, or another device with 512-byte sectors, such as a USB drive.
-/// Reads and writes of one sector; a run of sectors goes through `read_run`/`write_run`, which a device with
-/// streaming (the card) does as one transfer and any other device one sector at a time ([`plain_read_run`],
-/// [`plain_write_run`]). `sectors` is how many the device has, for keeping streams away from its end.
+/// `read` and `write` move one sector. `read_run` and `write_run` move a run of sectors: the card's do it as one
+/// stream (CMD18/CMD25, [`card_read_run`], [`card_write_run`]), and a device without streams gets
+/// [`plain_read_run`] and [`plain_write_run`], one sector at a time. The last argument of the run functions is the
+/// device's sector count, for keeping a stream away from its end.
 pub struct Blocks {
     pub read: fn(u32, &mut [u8; SECTOR]) -> bool,
     pub write: fn(u32, &[u8; SECTOR]) -> bool,

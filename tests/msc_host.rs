@@ -20,6 +20,8 @@ struct Fake {
     data: Vec<u8>,
     fail_next_in: bool,
     fail_next_csw: bool,
+    /// READ(10)s to answer with one block only and a residue, status 0: a drive that sends less than asked.
+    short_reads: u32,
     commands: u32,
     resets: u32,
     data_sectors: u32,
@@ -34,6 +36,7 @@ static FAKE: Mutex<Fake> = Mutex::new(Fake {
     data: Vec::new(),
     fail_next_in: false,
     fail_next_csw: false,
+    short_reads: 0,
     commands: 0,
     resets: 0,
     data_sectors: 0,
@@ -50,9 +53,13 @@ impl Fake {
 
     /// The data phase is always owed before the CSW: the order comes from whether there is data, never assumed.
     fn csw(&mut self, status: u8) {
+        self.csw_residue(status, 0)
+    }
+
+    fn csw_residue(&mut self, status: u8, residue: u32) {
         self.csw[..4].copy_from_slice(&0x5342_5355u32.to_le_bytes());
         self.csw[4..8].copy_from_slice(&self.tag.to_le_bytes());
-        self.csw[8..12].copy_from_slice(&0u32.to_le_bytes());
+        self.csw[8..12].copy_from_slice(&residue.to_le_bytes());
         self.csw[12] = status;
         self.stage = if self.data.is_empty() { 1 } else { 0 };
     }
@@ -96,7 +103,14 @@ fn out(p: &[u8]) -> bool {
                 let (a, b) = (lba as usize * BLOCK, (lba + n) as usize * BLOCK);
                 f.data = f.medium[a..b].to_vec();
                 f.data_sectors += n;
-                f.csw(0);
+                if f.short_reads > 0 && n > 1 {
+                    f.short_reads -= 1;
+                    f.data.truncate(BLOCK);
+                    let residue = (n - 1) * BLOCK as u32;
+                    f.csw_residue(0, residue);
+                } else {
+                    f.csw(0);
+                }
             }
         }
         _ => f.csw(1),
@@ -176,6 +190,22 @@ fn proto() {
     assert_eq!(FAKE.lock().unwrap().commands, cmds + 1);
     // 8. a write never reaches the wire
     assert!(!(msc::BLOCKS.write)(3, &sec0));
+    // 9. a short data phase with a good status (1 block of a 2-block read, residue 512) is not a success: tried once
+    //    more; when the drive is short again the read fails, and the buffer is not reported as read
+    let mut two = vec![0xEEu8; 2 * BLOCK];
+    let (short, fail) = (msc::device().short, msc::device().failed);
+    FAKE.lock().unwrap().short_reads = 2;
+    assert!(!msc::device_mut().read(10, 2, &mut two), "short twice: the read fails");
+    assert_eq!(msc::device().short, short + 2);
+    assert_eq!(msc::device().failed, fail + 1);
+    assert_eq!(FAKE.lock().unwrap().short_reads, 0);
+    // 10. short once, full on the retry: the read succeeds and the data is right
+    let ok = msc::device().ok;
+    FAKE.lock().unwrap().short_reads = 1;
+    assert!(msc::device_mut().read(10, 2, &mut two), "short once: retried and read");
+    assert_eq!(two, image[10 * BLOCK..12 * BLOCK]);
+    assert_eq!(msc::device().ok, ok + 1);
+    assert_eq!(msc::device().short, short + 3);
     println!("proto OK: {} commands", FAKE.lock().unwrap().commands);
 }
 

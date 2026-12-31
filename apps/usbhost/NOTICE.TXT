@@ -13,4 +13,5 @@ The USB host port (kit/usb_host.rs) is MPL-2.0, adapted from felucca-bsp
 Their source is in m-apps at the address above. The MPL-2.0 is at https://mozilla.org/MPL/2.0/
 and in the source as LICENSES/MPL-2.0.txt.
 
-The mass-storage protocol (kit/msc.rs) is MIT, a port of fm1-usb-stick's msc.c.
+The mass-storage protocol (kit/msc.rs) is MIT, a port of fm1-usb-stick's msc.c:
+  Copyright (c) 2026 Midlife Crisis Management
