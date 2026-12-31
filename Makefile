@@ -103,6 +103,8 @@ test:
 	python3 tests/app_tar_test.py
 	python3 tests/card_zip_test.py
 	python3 tests/fat_write_test.py
+	python3 tests/fat_blocks_test.py
+	python3 tests/msc_test.py
 	python3 tests/files_test.py
 	python3 tests/canvas_test.py
 	python3 tests/mem_test.py
