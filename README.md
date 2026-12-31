@@ -377,6 +377,7 @@ MIT, as m-bootloader is. See [LICENSE](LICENSE). Some parts have their own licen
 - `apps/mp3/minimp3.rs` is a port of [minimp3](https://github.com/lieff/minimp3) to Rust, CC0-1.0 as minimp3 is.
 - `kit/pot.rs` is MPL-2.0, the FM-1's VOL knob from SloppyLoops' [fm1-appstore](https://github.com/sloppyloops/fm1-appstore), which follows felucca-bsp's `boards/fm1/fm1_adc.h`.
 - `kit/tick.rs`, `kit/usb_audio.rs` and `kit/panel.rs` are MPL-2.0, adapted from felucca-bsp.
+- `kit/usb_host.rs` is MPL-2.0, adapted from felucca-bsp's `chip/usb_host.c` with the USB-stick patch from Adrien Tibi's [fm1-usb-stick](https://github.com/mlcmgmt/fm1-usb-stick). `kit/msc.rs` is MIT, a port of that project's `msc.c`.
 - `kit/keys.rs` is MPL-2.0, from felucca-bsp's key tables (`boards/fm1/fm1_input.h` and `boards/smk37/fm1_input.h`).
 - `kit/textentry.rs` is MPL-2.0, adapted from Charles Vestal's [fm1-radio](https://github.com/charlesvestal/fm1-radio) password page.
 - `unbrick` is built from the `m-unbricker` submodule (MIT). It holds glyphs rendered from DejaVu Sans (Bitstream Vera licence and public domain), and its own list in `m-unbricker/THIRD-PARTY.md`.

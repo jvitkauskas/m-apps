@@ -38,6 +38,7 @@ pub mod settings;
 pub mod textentry;
 pub mod tick;
 pub mod usb_audio;
+pub mod usb_host;
 
 /// The board the app was built for: 1 FM-1, 2 SMK-37, as `display::init()` and the file's trailer count them, or 0
 /// for a universal app, one file for both, which finds out which it's on when it starts ([`app::board`]).
