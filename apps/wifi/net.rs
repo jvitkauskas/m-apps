@@ -200,9 +200,13 @@ struct Count {
     ip: u32,
     sent: u32,
     send_errors: u32,
+    /// Longer than RX_MOST, dropped; and those the radio's DMA didn't hand over.
+    too_long: u32,
+    rx_errors: u32,
 }
 
-const NO_COUNT: Count = Count { frames: 0, data: 0, ours: 0, ip: 0, sent: 0, send_errors: 0 };
+const NO_COUNT: Count =
+    Count { frames: 0, data: 0, ours: 0, ip: 0, sent: 0, send_errors: 0, too_long: 0, rx_errors: 0 };
 
 /// The station's state, all zeros until it starts.
 pub struct State {
@@ -456,7 +460,12 @@ impl Radio {
         let Dma { rx, tx } = &mut *self.dma;
         for _ in 0..max {
             let n = wifi::rx(rx, RX_MOST);
+            if n == wifi::TOO_LONG {
+                self.s.count.too_long += 1;
+                continue;
+            }
             if n <= 0 {
+                self.s.count.rx_errors += u32::from(n < 0);
                 return;
             }
             let fr = &rx.0[4..];
@@ -607,7 +616,8 @@ impl Radio {
             }
             if !self.step(Station::Auth, build_auth) || self.s.sta.state != Station::Assoc {
                 let c = self.s.count;
-                log!("no auth answer: ", c.frames, " frames heard, ", c.sent, " sent, ", c.send_errors, " send errors");
+                log!("no auth answer: ", c.frames, " frames heard, ", c.sent, " sent, ", c.send_errors, " send errors, ",
+                    c.too_long, " too long, ", c.rx_errors, " not handed over");
                 continue;
             }
             if !self.step(Station::Assoc, build_assoc) || self.s.sta.state < Station::WaitM1 {

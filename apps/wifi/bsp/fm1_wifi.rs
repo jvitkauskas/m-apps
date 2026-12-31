@@ -41,6 +41,8 @@ const RX_LEN: u32 = 0x30F1C;
 const RX_ACK: u32 = 0x324;
 /// The SDK takes a length below 4089.
 pub const RX_MAX: u32 = 4088;
+/// [`rx`]: a frame longer than asked for, dropped.
+pub const TOO_LONG: i32 = -2;
 const TX_ADDR: u32 = 0x30F10;
 const TX_LEN: u32 = 0x30F14;
 /// Written before / after each TX transfer.
@@ -263,7 +265,9 @@ fn dma_wait(bit: u32, ticks: u32) -> bool {
 
 /// One waiting frame into buf (max + 8 bytes; max <= RX_MAX), as the SDK's wl30_mmc_io_rw_extended (addr 12): the
 /// length word first (big endian), then length + 4 bytes from buf + 4. Returns the length, 0 if none waited, -1 if
-/// the DMA did not finish within 10 ms or the length was out of range. No cache maintenance around it (the SDK has a
+/// the DMA did not finish within 10 ms or the length was out of range, TOO_LONG for a frame longer than max: that one
+/// is read out of the queue in pieces and dropped (m-apps). Left half read, its middle was taken for the next frames'
+/// lengths. No cache maintenance around it (the SDK has a
 /// csync only, which is a fence for the compiler too).
 #[inline(always)]
 pub fn rx<const N: usize>(buf: &mut Buf<N>, max: u32) -> i32 {
@@ -285,8 +289,24 @@ pub fn rx<const N: usize>(buf: &mut Buf<N>, max: u32) -> i32 {
     sync_cpu();
     let w = buf.word(0);
     let n = w.swap_bytes();
-    if w == 0 || n > max || n > RX_MAX {
+    if w == 0 || n > RX_MAX {
         return -1;
+    }
+    if n > max {
+        let mut left = n + 4;
+        while left != 0 {
+            let piece = left.min((max + 4) & !3);
+            wr(RX_ADDR, buf.address() + 4);
+            wr(RX_LEN, piece);
+            sync_cpu();
+            if !dma_wait(RX_DONE, 10000 * TICKS_PER_US) {
+                return -1;
+            }
+            set(WDMA1, RX_CLR);
+            sync_cpu();
+            left -= piece;
+        }
+        return TOO_LONG;
     }
     wr(RX_ADDR, buf.address() + 4);
     wr(RX_LEN, n + 4);
