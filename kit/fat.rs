@@ -36,6 +36,74 @@ pub const LONG_PIECES: usize = 5;
 pub const NAME_BYTES: usize = 72;
 
 const SECTOR: usize = 512;
+
+/// Where a volume's sectors come from: the card, or another device with 512-byte sectors, such as a USB drive.
+/// Reads and writes of one sector; a run of sectors goes through `read_run`/`write_run`, which a device with
+/// streaming (the card) does as one transfer and any other device one sector at a time ([`plain_read_run`],
+/// [`plain_write_run`]). `sectors` is how many the device has, for keeping streams away from its end.
+pub struct Blocks {
+    pub read: fn(u32, &mut [u8; SECTOR]) -> bool,
+    pub write: fn(u32, &[u8; SECTOR]) -> bool,
+    pub read_run: fn(&Blocks, u32, &mut [u8], u32) -> bool,
+    pub write_run: fn(&Blocks, u32, &[u8], u32) -> bool,
+}
+
+/// One sector at a time, for a device without streams.
+pub fn plain_read_run(b: &Blocks, sector: u32, to: &mut [u8], _sectors: u32) -> bool {
+    to.as_chunks_mut::<SECTOR>().0.iter_mut().zip(sector..).all(|(d, s)| (b.read)(s, d))
+}
+
+/// One sector at a time, for a device without streams.
+pub fn plain_write_run(b: &Blocks, sector: u32, from: &[u8], _sectors: u32) -> bool {
+    from.as_chunks::<SECTOR>().0.iter().zip(sector..).all(|(d, s)| (b.write)(s, d))
+}
+
+/// Streams of `n` sectors from `sector` stay this far from the device's end, where a card may stall.
+fn streams(sectors: u32, sector: u32, n: usize) -> bool {
+    const NEAR_THE_END: u32 = 256;
+    n > 1 && sectors.saturating_sub(sector.saturating_add(n as u32)) >= NEAR_THE_END
+}
+
+/// The card's run: as one stream if it can, and what that doesn't get one at a time.
+fn card_read_run(b: &Blocks, sector: u32, to: &mut [u8], sectors: u32) -> bool {
+    let n = to.len() / SECTOR;
+    let mut done = 0;
+    if streams(sectors, sector, n) && card::stream_start(sector) {
+        for d in to.as_chunks_mut::<SECTOR>().0.iter_mut() {
+            if !card::stream_read(d) {
+                break;
+            }
+            done += 1;
+        }
+        card::stream_stop();
+    }
+    to.as_chunks_mut::<SECTOR>().0.iter_mut().zip(sector..).skip(done).all(|(d, s)| (b.read)(s, d))
+}
+
+/// The card's run: as one stream if it can, and all of it again one at a time if that fails, as only the stream's
+/// stop confirms its sectors.
+fn card_write_run(b: &Blocks, sector: u32, from: &[u8], sectors: u32) -> bool {
+    if streams(sectors, sector, from.len() / SECTOR) && card::write_stream_start(sector) {
+        // Each sector's CRC is worked out while the last one's DMA runs. Safety: each sector's Writing is finished
+        // before the next starts.
+        let chunks = from.as_chunks::<SECTOR>().0;
+        let mut crc = card::sector_crc(&chunks[0]);
+        let sent = chunks.iter().enumerate().all(|(i, d)| {
+            let writing = unsafe { card::write_stream_begin_with(d, crc) };
+            if let Some(next) = chunks.get(i + 1) {
+                crc = card::sector_crc(next);
+            }
+            writing.finish()
+        });
+        if card::write_stream_stop() && sent {
+            return true;
+        }
+    }
+    from.as_chunks::<SECTOR>().0.iter().zip(sector..).all(|(d, s)| (b.write)(s, d))
+}
+
+/// The card, from card::start_card(): what a volume reads unless told otherwise.
+pub static CARD: Blocks = Blocks { read: card::read, write: card::write, read_run: card_read_run, write_run: card_write_run };
 const ENTRY: usize = 32;
 const FAT_PER_SECTOR: u32 = 128;
 /// FAT32's limit for a directory: 2 MiB.
@@ -155,13 +223,18 @@ pub struct Volume {
     /// Where a long stretch was found free, 0 for not yet.
     stretch: u32,
     per_cluster: u32,
-    /// The card's sectors, for keeping streams away from its end.
+    /// The device's sectors, for keeping streams away from its end.
     card_sectors: u32,
+    /// Where the sectors come from; None is the card, so that a `Volume::new()` is all zeros and a static one stays
+    /// in .bss (a pointer in it would move the whole volume, cache and all, into the app's image).
+    blocks: Option<&'static Blocks>,
     fat_copies: u32,
     fat_dirty: bool,
     cursor_start: u32,
     cursor_index: u32,
     cursor_cluster: u32,
+    /// The volume's serial number, from its boot sector: what tells one card or drive from another.
+    pub serial: u32,
     freed: i32,
 }
 
@@ -184,6 +257,27 @@ struct FindFolder<'a>(&'a [u8; 11]);
 impl Visitor for FindFolder<'_> {
     fn visit(&mut self, e: &[u8; ENTRY], _: &Long<'_>) -> Option<Found> {
         (e[11] & ATTR_FOLDER != 0 && e[..11] == self.0[..]).then(|| Found { start: entry_start(e), size: 0 })
+    }
+}
+
+/// A file, or a folder, by the name a computer shows (its long name, else its short one), ASCII case ignored.
+struct FindNamed<'a> {
+    name: &'a [u8],
+    folder: bool,
+}
+
+impl Visitor for FindNamed<'_> {
+    fn visit(&mut self, e: &[u8; ENTRY], long: &Long<'_>) -> Option<Found> {
+        if (e[11] & ATTR_FOLDER != 0) != self.folder || e[0] == b'.' {
+            return None;
+        }
+        let mut name = [0u8; NAME_BYTES];
+        if long.whole && long.sum == short_sum(e) {
+            long_name_utf8(long.units, &mut name);
+        } else {
+            short_name(&mut name, e);
+        }
+        cmp_upper(until_zero(&name), self.name).is_eq().then(|| Found { start: entry_start(e), size: le32(e, 28) })
     }
 }
 
@@ -224,6 +318,8 @@ impl Visitor for ListFolders<'_> {
 /// Files with this extension, with names as a computer shows them, within a page's bound.
 struct ListNamed<'a, 'b, 'c> {
     extension: &'a [u8; 3],
+    /// Folders (without . and ..) instead of files with the extension.
+    folders: bool,
     list: List<'b, Named>,
     bound: Bound<'c>,
     /// Files with the extension, and those of them outside the bound.
@@ -233,7 +329,12 @@ struct ListNamed<'a, 'b, 'c> {
 
 impl Visitor for ListNamed<'_, '_, '_> {
     fn visit(&mut self, e: &[u8; ENTRY], long: &Long<'_>) -> Option<Found> {
-        if e[11] & ATTR_FOLDER == 0 && e[8..11] == self.extension[..] {
+        let wanted = if self.folders {
+            e[11] & ATTR_FOLDER != 0 && e[0] != b'.'
+        } else {
+            e[11] & ATTR_FOLDER == 0 && e[8..11] == self.extension[..]
+        };
+        if wanted {
             let mut name = [0u8; NAME_BYTES];
             if long.whole && long.sum == short_sum(e) {
                 long_name_utf8(long.units, &mut name);
@@ -422,20 +523,29 @@ impl Volume {
             stretch: 0,
             per_cluster: 0,
             card_sectors: 0,
+            blocks: None,
             fat_copies: 0,
             fat_dirty: false,
             cursor_start: 0,
             cursor_index: 0,
             cursor_cluster: 0,
+            serial: 0,
             freed: 0,
         }
     }
 
-    /// Mounts the volume on a card of this many sectors, from card::start_card().
+    /// Mounts the volume on the card, of this many sectors from card::start_card().
     pub fn mount(&mut self, sectors: u32) -> Result<()> {
+        self.mount_on(&CARD, sectors)
+    }
+
+    /// Mounts the volume on another device of this many sectors: a USB drive, or a test's image.
+    pub fn mount_on(&mut self, blocks: &'static Blocks, sectors: u32) -> Result<()> {
+        self.blocks = Some(blocks);
+        let read = blocks.read;
         let b = &mut self.block.0;
         let mut base = 0;
-        if !card::read(0, b) {
+        if !read(0, b) {
             return Err(READ_ERROR);
         }
         if !looks_fat32(b) {
@@ -446,7 +556,7 @@ impl Volume {
             if base >= sectors {
                 return Err(NOT_FAT32);
             }
-            if !card::read(base, b) {
+            if !read(base, b) {
                 return Err(READ_ERROR);
             }
             if !looks_fat32(b) {
@@ -473,6 +583,7 @@ impl Volume {
         self.data_at = self.fat_at + fats * fat_size;
         self.clusters = clusters;
         self.root = le32(b, 44);
+        self.serial = le32(b, 67);
         self.fat_sectors = fat_size;
         self.fat_copies = fats;
         // It comes before the FAT. Anywhere else it's not one to write to.
@@ -485,7 +596,7 @@ impl Volume {
         self.freed = 0;
         if self.info_sector != 0 {
             let b = &mut self.block.0;
-            if !card::read(self.info_sector, b) {
+            if !read(self.info_sector, b) {
                 return Err(READ_ERROR);
             }
             let hint = le32(b, 492);
@@ -523,7 +634,7 @@ impl Volume {
             return true;
         }
         for copy in 0..self.fat_copies {
-            if !card::write(self.fat_cached + copy * self.fat_sectors, &self.fat_block.0) {
+            if !(self.blocks().write)(self.fat_cached + copy * self.fat_sectors, &self.fat_block.0) {
                 return false;
             }
         }
@@ -543,7 +654,7 @@ impl Volume {
                 return 0;
             }
             self.fat_cached = NO_SECTOR;
-            if !card::read(sector, &mut self.fat_block.0) {
+            if !(self.blocks().read)(sector, &mut self.fat_block.0) {
                 return 0;
             }
             self.fat_cached = sector;
@@ -609,7 +720,7 @@ impl Volume {
             for s in 0..self.per_cluster {
                 w.previous = w.sector;
                 w.sector = self.cluster_sector(c) + s;
-                if !card::read(w.sector, &mut self.block.0) {
+                if !(self.blocks().read)(w.sector, &mut self.block.0) {
                     return Err(READ_ERROR);
                 }
                 for at in (0..SECTOR).step_by(ENTRY) {
@@ -692,11 +803,33 @@ impl Volume {
         Ok((page.count, page.total > page.count))
     }
 
+    /// The file (or folder) in a directory with this name as a computer shows it (long name, else short), ASCII
+    /// case ignored: its entry (start, size; the 8.3 name left empty), or None.
+    pub fn find_named(&mut self, cluster: u32, name: &[u8], folder: bool) -> Result<Option<Entry>> {
+        let (found, _) = self.walk_for(cluster, &mut FindNamed { name, folder })?;
+        Ok(found.map(|f| Entry { name: [0; 8], start: f.start, size: f.size }))
+    }
+
+    /// The folders of a directory as list_named() has files: with their long names, in name order, without . and ..
+    /// (start is the folder's cluster, size 0): (how many, whether there were more).
+    pub fn list_named_folders(&mut self, cluster: u32, entries: &mut [Named]) -> Result<(usize, bool)> {
+        let mut v = ListNamed {
+            extension: b"   ",
+            folders: true,
+            list: List { entries, count: 0, more: false },
+            bound: Bound::First,
+            total: 0,
+            outside: 0,
+        };
+        self.walk_for(cluster, &mut v)?;
+        Ok((v.list.count, v.total > v.list.count))
+    }
+
     /// A page of list_named()'s list, for a folder with more files than fit at once: as many as `entries` holds from
     /// or up to `bound`, in name order (then by short name, so no two files tie), and where the page is in the list.
     pub fn list_named_page(&mut self, cluster: u32, extension: &[u8; 3], bound: Bound<'_>, entries: &mut [Named])
         -> Result<Page> {
-        let mut v = ListNamed { extension, list: List { entries, count: 0, more: false }, bound, total: 0, outside: 0 };
+        let mut v = ListNamed { extension, folders: false, list: List { entries, count: 0, more: false }, bound, total: 0, outside: 0 };
         self.walk_for(cluster, &mut v)?;
         let count = v.list.count;
         let before = if matches!(bound, Bound::Last | Bound::UpTo(_)) {
@@ -750,7 +883,7 @@ impl Volume {
                     return false;
                 }
             } else {
-                if !card::read(sector, &mut self.block.0) {
+                if !(self.blocks().read)(sector, &mut self.block.0) {
                     return false;
                 }
                 now.copy_from_slice(&self.block.0[in_sector..in_sector + part]);
@@ -781,49 +914,17 @@ impl Volume {
     }
 
     /// Whether sectors from `sector` on, `n` of them, go as one stream (CMD18 or CMD25), which is much faster than a
-    /// command each. Not near the card's end: reading ahead up to it upsets some cards (card.rs).
-    fn streams(&self, sector: u32, n: usize) -> bool {
-        const NEAR_THE_END: u32 = 256;
-        n > 1 && self.card_sectors.saturating_sub(sector.saturating_add(n as u32)) >= NEAR_THE_END
+    /// The device the volume reads and writes: the card unless `mount_on` named another.
+    fn blocks(&self) -> &'static Blocks {
+        self.blocks.unwrap_or(&CARD)
     }
 
-    /// Reads sectors in a row into `to`, a whole number of them, aligned for the DMA: as one stream if it can, and what
-    /// that doesn't get one at a time.
     fn read_run(&self, sector: u32, to: &mut [u8]) -> bool {
-        let n = to.len() / SECTOR;
-        let mut done = 0;
-        if self.streams(sector, n) && card::stream_start(sector) {
-            for d in to.as_chunks_mut::<SECTOR>().0.iter_mut() {
-                if !card::stream_read(d) {
-                    break;
-                }
-                done += 1;
-            }
-            card::stream_stop();
-        }
-        to.as_chunks_mut::<SECTOR>().0.iter_mut().zip(sector..).skip(done).all(|(d, s)| card::read(s, d))
+        (self.blocks().read_run)(self.blocks(), sector, to, self.card_sectors)
     }
 
-    /// Writes sectors in a row from `from`, a whole number of them, aligned for the DMA: as one stream if it can, and
-    /// all of them again one at a time if that fails, as only the stream's stop confirms its sectors.
     fn write_run(&self, sector: u32, from: &[u8]) -> bool {
-        if self.streams(sector, from.len() / SECTOR) && card::write_stream_start(sector) {
-            // Each sector's CRC is worked out while the last one's DMA runs. Safety: each sector's Writing is finished
-            // before the next starts.
-            let sectors = from.as_chunks::<SECTOR>().0;
-            let mut crc = card::sector_crc(&sectors[0]);
-            let sent = sectors.iter().enumerate().all(|(i, d)| {
-                let writing = unsafe { card::write_stream_begin_with(d, crc) };
-                if let Some(next) = sectors.get(i + 1) {
-                    crc = card::sector_crc(next);
-                }
-                writing.finish()
-            });
-            if card::write_stream_stop() && sent {
-                return true;
-            }
-        }
-        from.as_chunks::<SECTOR>().0.iter().zip(sector..).all(|(d, s)| card::write(s, d))
+        (self.blocks().write_run)(self.blocks(), sector, from, self.card_sectors)
     }
 
     /// A chain of enough clusters for `size` bytes, none of them written yet, and its first cluster (0 for an empty
@@ -940,7 +1041,7 @@ impl Volume {
             let ok = if now.as_ptr() as usize & 3 == 0 {
                 self.write_run(sector, now)
             } else {
-                now.as_chunks::<SECTOR>().0.iter().zip(sector..).all(|(d, s)| card::write(s, d))
+                now.as_chunks::<SECTOR>().0.iter().zip(sector..).all(|(d, s)| (self.blocks().write)(s, d))
             };
             if !ok {
                 return false;
@@ -990,7 +1091,7 @@ impl Volume {
     fn blank_cluster(&mut self, c: u32) -> Result<()> {
         self.block.0.fill(0);
         for s in 0..self.per_cluster {
-            if !card::write(self.cluster_sector(c) + s, &self.block.0) {
+            if !(self.blocks().write)(self.cluster_sector(c) + s, &self.block.0) {
                 return Err(WRITE_ERROR);
             }
         }
@@ -998,12 +1099,12 @@ impl Volume {
     }
 
     fn write_block(&mut self, sector: u32) -> Result<()> {
-        if card::write(sector, &self.block.0) { Ok(()) } else { Err(WRITE_ERROR) }
+        if (self.blocks().write)(sector, &self.block.0) { Ok(()) } else { Err(WRITE_ERROR) }
     }
 
     /// Marks the old end's free entries deleted, from `at` in `sector`, so the directory goes on past them.
     fn delete_from(&mut self, sector: u32, at: usize) -> Result<()> {
-        if !card::read(sector, &mut self.block.0) {
+        if !(self.blocks().read)(sector, &mut self.block.0) {
             return Err(READ_ERROR);
         }
         for a in (at..SECTOR).step_by(ENTRY) {
@@ -1037,7 +1138,7 @@ impl Volume {
                     self.write_block(sector)?;
                     return self.delete_from(end_sector, end_at);
                 }
-                if !card::read(sector, &mut self.block.0) {
+                if !(self.blocks().read)(sector, &mut self.block.0) {
                     return Err(READ_ERROR);
                 }
                 let mut run = 0;
@@ -1186,7 +1287,7 @@ impl Volume {
         // And those that start in the sector before, after the entry itself has gone: a cut between leaves pieces
         // that belong to nothing, which readers skip.
         if at == 0 && w.previous != 0 && w.previous != w.sector {
-            if !card::read(w.previous, &mut self.block.0) {
+            if !(self.blocks().read)(w.previous, &mut self.block.0) {
                 return Err(READ_ERROR);
             }
             if self.delete_pieces_before(SECTOR, sum) != SECTOR {
@@ -1229,7 +1330,7 @@ impl Volume {
         if self.info_sector == 0 {
             return Ok(());
         }
-        if !card::read(self.info_sector, &mut self.block.0) {
+        if !(self.blocks().read)(self.info_sector, &mut self.block.0) {
             return Err(READ_ERROR);
         }
         let b = &mut self.block.0;
