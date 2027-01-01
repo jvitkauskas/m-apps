@@ -761,7 +761,7 @@ fn app(card: &str, out: &str, work: &str) {
     a.turn(14);
     a.shot("genres");
     a.play();
-    assert!(a.asked.ends_with("&tag=Drum%20and%20bass") && a.title() == "Drum and bass", "{}", a.asked);
+    assert!(a.asked.ends_with("&tag=drum%20and%20bass") && a.title() == "Drum and bass", "{}", a.asked);
     a.back();
     assert_eq!(a.m.right.as_str(), "15 of 36");
     a.back();

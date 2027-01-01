@@ -242,7 +242,10 @@ impl<'a> Browser<'a> {
             _ => return,
         };
         to.add(key.as_bytes());
+        // The directory tells capitals apart in tags, and has them in small letters.
+        let tag = matches!(self.source, Source::Genre(_));
         for &c in value {
+            let c = if tag { c.to_ascii_lowercase() } else { c };
             if c.is_ascii_alphanumeric() {
                 to.add(&[c]);
             } else {
