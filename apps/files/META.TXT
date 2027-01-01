@@ -1,3 +1,3 @@
 name=Files
 about=Play, read, move and delete files on the card
-version=0.1
+version=0.2
