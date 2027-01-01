@@ -221,7 +221,13 @@ impl Visitor for ListFolders<'_> {
     }
 }
 
-/// Files with this extension, with names as a computer shows them, within a page's bound.
+/// Whether a name is one macOS gives the extra file it writes beside a file on a FAT card ("._NAME"), which holds what
+/// FAT has no place for, not what the file's extension says.
+pub fn mac_extra(name: &[u8]) -> bool {
+    name.starts_with(b"._")
+}
+
+/// Files with this extension, with names as a computer shows them, within a page's bound. Without macOS's "._" files.
 struct ListNamed<'a, 'b, 'c> {
     extension: &'a [u8; 3],
     list: List<'b, Named>,
@@ -241,6 +247,9 @@ impl Visitor for ListNamed<'_, '_, '_> {
                 short_name(&mut name, e);
             }
             let new = until_zero(&name);
+            if mac_extra(new) {
+                return None;
+            }
             let short: &[u8; 8] = e[..8].try_into().unwrap_or(&[0; 8]);
             self.total += 1;
             let inside = match self.bound {
