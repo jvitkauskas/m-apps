@@ -1,0 +1,3 @@
+name=USB host
+about=Reads a USB drive: a test of the host port
+version=0.2

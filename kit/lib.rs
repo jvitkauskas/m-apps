@@ -27,6 +27,7 @@ pub mod keys;
 pub mod load;
 pub mod log;
 pub mod mem;
+pub mod msc;
 #[cfg_attr(not(target_arch = "pi32v2"), allow(dead_code))] // on a computer the tick is left out
 pub mod panel;
 pub mod pixel;
@@ -37,6 +38,7 @@ pub mod settings;
 pub mod textentry;
 pub mod tick;
 pub mod usb_audio;
+pub mod usb_host;
 
 /// The board the app was built for: 1 FM-1, 2 SMK-37, as `display::init()` and the file's trailer count them, or 0
 /// for a universal app, one file for both, which finds out which it's on when it starts ([`app::board`]).

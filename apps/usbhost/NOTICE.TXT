@@ -1,0 +1,17 @@
+USB host, from m-apps: https://github.com/tidelands/m-apps
+This file was built from @SOURCE@
+
+Most of it is MIT, Copyright (c) 2026 Julius Vitkauskas and Charles Vestal (LICENSE in the
+source).
+
+The USB host port (kit/usb_host.rs) is MPL-2.0, adapted from felucca-bsp
+(https://github.com/hugelton/felucca-bsp) with the USB-stick patch from fm1-usb-stick
+(https://github.com/mlcmgmt/fm1-usb-stick):
+  Copyright (C) 2026 Adrien Tibi (Recursive Field Instruments)
+  Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+  Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+Their source is in m-apps at the address above. The MPL-2.0 is at https://mozilla.org/MPL/2.0/
+and in the source as LICENSES/MPL-2.0.txt.
+
+The mass-storage protocol (kit/msc.rs) is MIT, a port of fm1-usb-stick's msc.c:
+  Copyright (c) 2026 Midlife Crisis Management
