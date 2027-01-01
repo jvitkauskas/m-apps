@@ -4,7 +4,7 @@
 use crate::network::{Ap, Joined, OPEN, OTHER, STEPS};
 use crate::wifilist::List;
 use kit::canvas::{BAR_Y, BLUE, Canvas, DIM, FAINT, Face, GREEN, INK, LINE, N as CANVAS_N, ORANGE, PAPER, RED, TRACK, WHITE, fit, rgb, text_w};
-use kit::textentry;
+use kit::{plain, textentry};
 
 const N: i32 = CANVAS_N as i32;
 const TILE_X: i32 = 8;
@@ -85,6 +85,8 @@ fn back_key(board: u32) -> &'static [u8] {
 /// The title big, or smaller and cut to fit, as a network's name may need.
 fn header(c: &mut Canvas, title: &[u8], right: &[u8]) {
     c.clear(0, 0, N, BAR_Y);
+    let (mut a, mut b) = ([0u8; 64], [0u8; 64]);
+    let (title, right) = (plain::name(title, &mut a), plain::name(right, &mut b));
     let mut room = N - 32;
     if !right.is_empty() {
         let mut cut = [0u8; 64];
@@ -149,7 +151,8 @@ fn tile(c: &mut Canvas, row: usize, marked: bool) {
 
 fn tile_text(c: &mut Canvas, row: usize, name: &[u8], detail: &[u8], detail_colour: u16) {
     let y = TILE_Y0 + row as i32 * TILE_STEP;
-    let mut cut = [0u8; 64];
+    let (mut cut, mut shown) = ([0u8; 64], [0u8; 64]);
+    let name = plain::name(name, &mut shown);
     c.text(TILE_X + 48, y + 5, Face::Big, fit(Face::Big, name, TILE_W - 56, &mut cut), INK, 8);
     let mut cut = [0u8; 64];
     c.text(TILE_X + 48, y + 24, Face::Small, fit(Face::Small, detail, TILE_W - 56, &mut cut), detail_colour, 8);
@@ -275,8 +278,9 @@ pub fn network(
     header(c, b"Network", b"");
     c.card(12, 40, N - 24, 50, 14, false);
     signal_icon(c, 22, 48, 4, if index == l.in_use { GREEN } else { BLUE });
-    let mut cut = [0u8; 64];
-    c.text(66, 46, Face::Big, fit(Face::Big, l.net[index].ssid(), N - 24 - 66, &mut cut), INK, 8);
+    let (mut cut, mut shown) = ([0u8; 64], [0u8; 64]);
+    let name = plain::name(l.net[index].ssid(), &mut shown);
+    c.text(66, 46, Face::Big, fit(Face::Big, name, N - 24 - 66, &mut cut), INK, 8);
     let (line, colour) = network_detail(l, index);
     c.text(66, 66, Face::Small, line, colour, 8);
     for (i, &a) in actions.iter().enumerate() {

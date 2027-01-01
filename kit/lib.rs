@@ -31,6 +31,7 @@ pub mod mem;
 pub mod panel;
 pub mod pixel;
 mod pixel_font;
+pub mod plain;
 pub mod pot;
 pub mod reg;
 pub mod settings;

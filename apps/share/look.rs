@@ -228,7 +228,7 @@ struct Shown {
 fn shown(m: &Model, phase: u32) -> Shown {
     let flow = m.flow();
     let colour = if flow > 0 { BLUE } else { ORANGE };
-    let ssid = Line::new().put(until_zero(&m.ssid));
+    let ssid = Line::new().put(kit::plain::name(until_zero(&m.ssid), &mut [0; 64]));
     let say = |s: &[u8]| Line::new().put(s);
     let mut waves = [LINE; 4];
     if m.state == State::Joining {

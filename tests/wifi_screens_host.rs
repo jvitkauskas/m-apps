@@ -37,7 +37,19 @@ fn save(c: &mut Canvas, dir: &str, name: &str, saved: &mut u32) {
     *saved += 1;
 }
 
+/// A network's name in the font's characters.
+fn names() {
+    let shown = |raw: &[u8]| String::from_utf8(kit::plain::name(raw, &mut [0; 64]).to_vec()).unwrap();
+    assert_eq!(shown("Sam\u{2019}s iPhone".as_bytes()), "Sam's iPhone");
+    assert_eq!(shown(b"Sam's iPhone"), "Sam's iPhone");
+    assert_eq!(shown("Caf\u{e9} \u{2013} 5G".as_bytes()), "Cafe - 5G");
+    assert_eq!(shown(b"Caf\xe9"), "Cafe");
+    assert_eq!(shown(&[b'W'; 80]).len(), 64);
+    assert_eq!(shown(b""), "");
+}
+
 fn main() {
+    names();
     // DARK=1 draws it all in Dark.
     kit::canvas::set_dark(std::env::var_os("DARK").is_some());
     let args: Vec<String> = std::env::args().collect();
@@ -55,7 +67,7 @@ fn main() {
     l.in_use = 0;
     let heard: [(&[u8], i8, u8, u8); 5] = [
         (b"Home", -42, 1, WPA2),
-        (b"Neighbours 5G", -61, 6, WPA2),
+        ("Sam\u{2019}s iPhone".as_bytes(), -61, 6, WPA2),
         (b"Free Cafe WiFi", -70, 11, OPEN),
         (b"Office WPA3", -78, 3, OTHER),
         (b"Far away", -88, 13, WPA2),

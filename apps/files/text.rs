@@ -2,6 +2,8 @@
 //! Reading a text or a Markdown file: its lines wrapped to the screen, from any place in it, with only the part around
 //! that place in memory, so a file can be any length. A place is a paragraph's offset in the file and a line of it.
 use kit::canvas::{Face, text_w};
+use kit::plain::first;
+pub use kit::plain::plain;
 
 /// The width lines are wrapped to, and the height they fill.
 pub const WIDTH: i32 = 206;
@@ -13,35 +15,6 @@ const PARAGRAPH: usize = 2048;
 
 pub const BOLD: u8 = 1;
 pub const CODE: u8 = 2;
-
-/// The nearest the font has: it's ASCII.
-pub fn plain(c: char) -> u8 {
-    const LATIN: &[u8; 64] = b"AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
-    match c {
-        ' '..='~' => c as u8,
-        '\u{a0}' | '\u{2000}'..='\u{200a}' => b' ',
-        '\u{c0}'..='\u{ff}' => LATIN[c as usize - 0xc0],
-        '\u{2010}'..='\u{2015}' | '\u{2212}' => b'-',
-        '\u{2018}' | '\u{2019}' | '\u{b4}' => b'\'',
-        '\u{201c}' | '\u{201d}' | '\u{ab}' | '\u{bb}' => b'"',
-        '\u{2022}' | '\u{b7}' => b'*',
-        '\u{2026}' => b'.',
-        _ => b'?',
-    }
-}
-
-/// The character at the start of these bytes, which may not be UTF-8, and its length.
-fn first(s: &[u8]) -> (char, usize) {
-    let n = match s[0] {
-        0..0x80 => return (s[0] as char, 1),
-        0xc0..0xe0 => 2,
-        0xe0..0xf0 => 3,
-        0xf0.. => 4,
-        _ => 1,
-    };
-    let c = s.get(..n).and_then(|b| core::str::from_utf8(b).ok()).and_then(|t| t.chars().next());
-    c.map_or(('\u{fffd}', 1), |c| (c, n))
-}
 
 /// A UTF-8 name in the font's characters: how many.
 pub fn plain_name(name: &str, out: &mut [u8]) -> usize {

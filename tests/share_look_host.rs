@@ -139,7 +139,8 @@ fn main() {
         show(&m, 50, "09-longest-ready");
 
         m = Model::new(board);
-        m.ssid[..9].copy_from_slice(b"Home WiFi");
+        let name = "Sam\u{2019}s iPhone".as_bytes();
+        m.ssid[..name.len()].copy_from_slice(name);
         for (i, (state, why)) in [
             (State::Failed, "Wrong password"),
             (State::Failed, "Not WPA2: can't join it"),

@@ -59,6 +59,7 @@ The drivers are m-bootloader's Rust crate (the `m-bootloader` submodule, `rust/s
 | `kit::fat::files` | `Files`: files by path, for an app that changes them as a computer does: writing anywhere in one, growing, cutting, renaming, listing |
 | `kit::mem` | `copy()`: copying bytes a word at a time. The runtime's `memcpy` goes a byte at a time, to stay small; on Card Share's TCP rings this was about 2.5 times as fast |
 | `kit::load` | Loading an app or the launcher from the card, and META.TXT |
+| `kit::plain` | Text from outside, such as a network's name, in the font's characters |
 | `kit::keys`, `kit::textentry` | The whole key matrix, and typing on the piano keys |
 | `kit::panel` | Every button, light and knob from a timer interrupt, so the lights stay steady while the app draws or reads the card: `start()` after `board_init()`, `light_keys(lit, glow)`, `board_keys()` in place of `kit::board`'s, and `stop()` before `board_restore()`. `scrolled()` moves a list by the SELECT knob, as `scan()` does. What does something now glows, HOME, which goes back in every app (SEQ REC on the SMK-37: `panel::back()`), too; what's going on is lit; the rest is dark |
 | `kit::audio` | Sound out, polled: fill a half buffer when one comes free |
