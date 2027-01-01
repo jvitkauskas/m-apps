@@ -550,10 +550,11 @@ fn hex_name(value: u32) -> [u8; 11] {
     out
 }
 
-/// Whether a name can be a slot's: what a computer allows in a file name, at most SLOT_NAME_MOST characters.
+/// Whether a name can be a slot's: what a computer allows in a file name, at most SLOT_NAME_MOST characters. Not one
+/// starting with "._", as the list leaves those out.
 pub fn name_ok(name: &[u8]) -> bool {
     let n = name.len();
-    if n == 0 || n > SLOT_NAME_MOST {
+    if n == 0 || n > SLOT_NAME_MOST || fat::mac_extra(name) {
         return false;
     }
     let mut full = [0u8; SLOT_NAME_MOST + 4];

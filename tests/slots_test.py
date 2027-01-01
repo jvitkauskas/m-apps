@@ -170,7 +170,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert raw(f'{FOLDER}/SLOT0001.SLT') is not None
     assert get_flash() == bytes(start), 'saving writes nothing to flash'
     # Names: refused when a computer couldn't have them, numbered when taken.
-    for bad in ('a/b', 'a:b', 'ends in a dot.', ' starts with a space', 'x'*41, ''):
+    for bad in ('a/b', 'a:b', 'ends in a dot.', ' starts with a space', 'x'*41, '', '._a'):
         assert run('save', bad, expect=3).startswith('error NAME NOT ALLOWED'), bad
     line = run('save', 'felucca 1.8')
     assert facts(line)['slots'] == 'Felucca 1.8|felucca 1.8 2|', line
@@ -477,6 +477,18 @@ with tempfile.TemporaryDirectory() as folder:
     expect[FIRST:0x93000] = new[FIRST:]
     expect[0xea000:0xec000] = two
     assert get_flash() == bytes(expect), 'the firmware whole, and the one resource with a place'
+
+    # macOS's "._" files, beside a slot and a firmware file, aren't listed as damaged ones.
+    blank()
+    set_flash(firmware('A', settings=0x46))
+    run('save', 'Mine')
+    put('New.fwsc', good)
+    for name in ('._Mine.slt', '._New.fwsc'):
+        put(name, b'\x00\x05\x16\x07'+bytes(4092))
+    line = run('list')
+    assert facts(line)['slots'] == 'Mine|New|', line
+    assert run('files') == 'files 1\tNew\tNew'
+    fsck()
 
     # More firmware files than the list holds at once (40): the window on them moves down the list and back, every
     # file shows, they don't count against the slots, and a stopped install is found wherever its file is.
