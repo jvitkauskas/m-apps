@@ -146,6 +146,8 @@ pub struct Model {
     pub played: u32,
     pub buttons: [&'static str; 6],
     pub button: usize,
+    /// Under the buttons, where the second row of them would be.
+    pub why: Line,
     /// How far a hold to confirm, or work, has got.
     pub percent: u32,
     /// Typing.
@@ -179,6 +181,7 @@ impl Model {
             played: 0,
             buttons: [""; 6],
             button: 0,
+            why: Line::EMPTY,
             percent: 0,
             layer: 0,
             held: 0,
@@ -330,6 +333,8 @@ fn file<const H: usize>(c: &mut Canvas<H>, m: &Model) {
     for i in 0..m.buttons.len() {
         button(c, m, i);
     }
+    let why = m.why.text();
+    small(c, (NI - text_w(Face::Small, why, 8)) / 2, BUTTON_Y + 33, why, DIM);
 }
 
 fn reader<const H: usize>(c: &mut Canvas<H>, m: &Model) {
@@ -478,6 +483,9 @@ impl Look {
                 }
                 if (last.info, last.info2) != (m.info, m.info2) {
                     c.mark(WAVE_X - 4, 112, 200, 18);
+                }
+                if last.why != m.why {
+                    c.mark(0, BUTTON_Y + 28, NI, 24);
                 }
                 for i in 0..m.buttons.len() {
                     let of = |m: &Model| (m.buttons[i], m.button == i, if m.button == i { m.percent } else { 0 });

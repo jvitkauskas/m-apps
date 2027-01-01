@@ -800,7 +800,7 @@ impl<'a> Browser<'a> {
             (_, true, None) => Line::EMPTY,
             _ => Line::EMPTY.many(self.list.count() as u32, "item"),
         };
-        m.info = Line::of(if self.open_to() || self.placing.is_none() { "Nothing in here" } else { "MBOOT stays as it is" });
+        m.info = Line::of(if self.open_to() || self.placing.is_none() { "Nothing in here" } else { NO_CHANGES });
         m.rows = [None; LIST_ROWS];
         for (r, row) in m.rows.iter_mut().enumerate() {
             let at = self.top + r;
@@ -843,6 +843,7 @@ impl<'a> Browser<'a> {
         m.name = Line::EMPTY.name(self.open.leaf());
         m.right = if self.info.folder { Line::EMPTY } else { Line::EMPTY.size(self.info.size.div_ceil(1024)) };
         m.buttons = self.buttons();
+        m.why = if self.open.kept() { Line::of(NO_CHANGES) } else { Line::EMPTY };
         m.peaks = self.wave.map(|_| self.peaks);
         let s = &self.sounding;
         m.played = if s.on { s.played } else { 0 };
@@ -873,6 +874,9 @@ impl<'a> Browser<'a> {
         }
     }
 }
+
+/// Said where /MBOOT leaves something out.
+const NO_CHANGES: &str = "Changes are not allowed in /MBOOT";
 
 /// A name cut to go beside something.
 fn short(l: Line) -> Line {

@@ -534,6 +534,8 @@ fn keys(out: &str, work: &str) {
     a.shot("mboot");
     a.options("LAUNCH.BIN");
     assert_eq!(a.m.buttons, ["Copy", "Back", "", "", "", ""]);
+    assert_eq!(a.m.why.text(), b"Changes are not allowed in /MBOOT");
+    a.shot("mboot-file");
     a.press("Copy");
     assert_eq!(a.shown()[0], "Copy here");
     a.find("MBOOT");
@@ -544,10 +546,11 @@ fn keys(out: &str, work: &str) {
     a.back();
     assert_eq!(a.shown(), ["LAUNCH.BIN"]);
     a.back();
-    // The rest of the card is as it was.
+    // The rest of the card is as it was, and can be changed.
     a.find("samples");
     a.play(50);
     a.options("Set 1");
+    assert_eq!(a.m.why.text(), b"");
     a.press("Delete");
     a.back();
     let mut want = before;
